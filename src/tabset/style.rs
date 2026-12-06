@@ -91,7 +91,8 @@ pub struct Band {
     pub color: Rgba,
     /// 当前页两头内凹的脚；`None` 是直角相接。
     pub fillet: Option<Fillet>,
-    /// 每个没选中的页签各坐一块圆角的底，一块挨着一块；`false` 是连成一整条，只在两头有圆角。
+    /// 每个没选中的页签各坐一块底，一块挨着一块，离内容远的那头两个角是圆的；
+    /// `false` 是连成一整条，只在两头有圆角。
     pub per_tab: bool,
 }
 
@@ -405,7 +406,7 @@ impl TabVariant {
                 disabled: faint(),
             },
             // 选中的和别的一样高，只是画在上面一层；圆角、底色不同。
-            // 悬停的底色四角都圆，和它背后那块底对齐；当前页的下沿是直的，接着内容框。
+            // 悬停的底色和它背后那块底对齐：上头圆角，下沿是直的，接着内容框。
             TabVariant::Raised => TabLook {
                 base: text()
                     .h(px(36.0))
@@ -414,7 +415,7 @@ impl TabVariant {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.text_muted),
                 hover: StyleRefinement::default()
-                    .rounded(p.r_lg)
+                    .rounded_t(p.r_lg)
                     .bg(Palette::tint(p.panel_bg, 0.55))
                     .text_color(p.text_primary),
                 selected: StyleRefinement::default()
@@ -493,7 +494,7 @@ impl TabVariant {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.text_muted),
                 hover: StyleRefinement::default()
-                    .rounded(p.r_lg)
+                    .rounded_l(p.r_lg)
                     .bg(Palette::tint(p.panel_bg, 0.55))
                     .text_color(p.text_primary),
                 selected: StyleRefinement::default()

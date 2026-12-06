@@ -378,23 +378,6 @@ impl Axes {
             },
         }
     }
-
-    /// 四个角的圆角，同样只在露着的那头圆。
-    fn all_corners(self, start_shown: bool, end_shown: bool, radius: Pixels) -> Corners<Pixels> {
-        let far = self.far_corners(start_shown, end_shown, radius);
-        let flipped = Axes {
-            edge_last: !self.edge_last,
-            ..self
-        };
-        let near = flipped.far_corners(start_shown, end_shown, radius);
-        let bigger = |a: Pixels, b: Pixels| if a > b { a } else { b };
-        Corners {
-            top_left: bigger(far.top_left, near.top_left),
-            top_right: bigger(far.top_right, near.top_right),
-            bottom_left: bigger(far.bottom_left, near.bottom_left),
-            bottom_right: bigger(far.bottom_right, near.bottom_right),
-        }
-    }
 }
 
 /// 选中标记此刻滑到哪儿了。
@@ -567,7 +550,8 @@ fn paint_band(
             fill(rect, band.color).corner_radii(corners.clamp_radii_for_quad_size(rect.size)),
         );
     };
-    // 每个没选中的页签自己坐一块圆角的底，一块挨着一块；选中的那块由它在前面盖着，不画。
+    // 每个没选中的页签自己坐一块底，一块挨着一块：离内容远的那头两个角是圆的，挨着内容的那头是直的。
+    // 选中的那块由它在前面盖着，不画。
     if band.per_tab {
         for ix in 0..count {
             if Some(ix) == selected {
@@ -580,7 +564,7 @@ fn paint_band(
             block(
                 axes.rect(start, end, edge, px(0.0), band.thickness)
                     .intersect(&view),
-                axes.all_corners(start >= view_start, end <= view_end, band.radius),
+                axes.far_corners(start >= view_start, end <= view_end, band.radius),
             );
         }
         return;
