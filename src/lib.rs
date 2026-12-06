@@ -9,7 +9,64 @@
 )]
 
 //! 给 GPUI 桌面应用用的通用界面组件，不依赖任何一个应用的业务。
-//! 一个组件一个模块，从这里再导出。
+//! 一个组件一个模块，从这里再导出：`palette` 是构件读的调色板，`fields` 是属性值的输入构件，
+//! `props` 是属性面板的排版和分节开合，`floating` 是可浮出的面板。
+//!
+//! 一个属性面板：标题行之后一节一节排下去，每一节是一个可折叠的标题行加正文，
+//! 正文里是「名称 + 控件」的行；值存在应用自己的视图里，构件只负责报出新值。
+//!
+//! ```no_run
+//! use anycms_gpui::{
+//!     Palette, PropertySections, number_field, property_pair, property_panel, property_row,
+//!     property_section, property_section_body,
+//! };
+//! use gpui_kit::{Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
+//!
+//! struct Inspector {
+//!     palette: Palette,
+//!     x: f32,
+//!     sections: PropertySections,
+//! }
+//!
+//! impl Render for Inspector {
+//!     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+//!         let p = self.palette;
+//!         let open = self.sections.is_open("transform");
+//!         let mut panel = property_panel("inspector").child(property_section(
+//!             p,
+//!             "section-transform",
+//!             "变换",
+//!             open,
+//!             cx.listener(|this, _, _, cx| {
+//!                 this.sections.toggle("transform");
+//!                 cx.notify();
+//!             }),
+//!         ));
+//!         let body = div().flex().flex_col().child(property_row(
+//!             p,
+//!             "位置",
+//!             property_pair(
+//!                 number_field(p, "x", "X", self.x, -960.0, 1920.0, 1.0, Some("px".into()), {
+//!                     let view = cx.entity();
+//!                     move |value, _, cx| {
+//!                         // 这里拿到的是 `&mut App`：值写回视图要经过它的实体。
+//!                         view.update(cx, |this, cx| {
+//!                             this.x = value;
+//!                             cx.notify();
+//!                         })
+//!                     }
+//!                 }),
+//!                 number_field(p, "y", "Y", 0.0, -540.0, 1080.0, 1.0, Some("px".into()), |_, _, _| {}),
+//!                 None,
+//!             ),
+//!         ));
+//!         if let Some(body) = property_section_body(open, body) {
+//!             panel = panel.child(body);
+//!         }
+//!         panel
+//!     }
+//! }
+//! ```
 
 pub mod fields;
 pub mod floating;

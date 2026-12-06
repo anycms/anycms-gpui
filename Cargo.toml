@@ -6,6 +6,7 @@ license = "MIT OR Apache-2.0"
 authors = ["Liangdi <wu@liangdi.me>"]
 repository = "https://github.com/anycms/anycms-gpui"
 description = "Reusable UI components for GPUI desktop apps: floatable panels, property panel layout and property value inputs"
+readme = "README.md"
 keywords = ["gpui", "gui", "ui", "components", "desktop"]
 
 [lints.clippy]
