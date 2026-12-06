@@ -10,7 +10,7 @@
 
 //! 给 GPUI 桌面应用用的通用界面组件，不依赖任何一个应用的业务。
 //! 一个组件一个模块，从这里再导出：`palette` 是构件读的调色板，`fields` 是属性值的输入构件，
-//! `props` 是属性面板的排版和分节开合，`floating` 是可浮出的面板。
+//! `props` 是属性面板的排版和分节开合，`floating` 是可浮出的面板，`portal` 是可以自由划分的区域。
 //!
 //! 一个属性面板：标题行之后一节一节排下去，每一节是一个可折叠的标题行加正文，
 //! 正文里是「名称 + 控件」的行；值存在应用自己的视图里，构件只负责报出新值。
@@ -71,6 +71,7 @@
 pub mod fields;
 pub mod floating;
 pub mod palette;
+pub mod portal;
 pub mod props;
 
 pub use fields::{
@@ -87,6 +88,11 @@ pub use floating::{
     place_floating,
 };
 pub use palette::Palette;
+pub use portal::{
+    AnyDrag, DockArea, DockAreaState, DockPlacement, NodeId, PERCENT_BASIS, PanelId, PanelInfo,
+    PanelState, Portal, PortalDock, PortalDockState, PortalGroup, PortalIcons, PortalLayout,
+    PortalOptions, PortalPanel, PortalPanelView, PortalTarget,
+};
 pub use props::{
     PropertySections, property_cells, property_pair, property_panel, property_row,
     property_section, property_section_body, property_segments, property_span, property_toggle,

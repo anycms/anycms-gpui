@@ -6,6 +6,11 @@
 - **fields**: property value inputs — number, slider, text, select, segmented, toggle, colour field, colour wheel.
 - **props**: the inspector layout — a scrolling column of collapsible sections whose rows share one label grid, plus the open/closed state.
 - **floating**: a panel that can float out into its own window and dock back.
+- **portal**: a freely divisible area — tab groups and splits nested any way you like, dragged, resized and persisted.
+
+Run `cargo run --example gallery` to see every component in one window (add a page name such as `fields` to open on that page, `light` for the light theme, `split` for a layout with every dock open).
+
+![gallery](docs/screenshots/gallery.png)
 
 ```toml
 [dependencies]
@@ -26,6 +31,7 @@ anycms-gpui 是给 GPUI 桌面应用用的通用界面组件，只依赖 `gpui-k
 | [`fields`](src/fields/mod.rs) | 属性值的输入构件：数值框、滑杆、文字框（含掩码）、下拉、分段、开关、颜色框、色盘 |
 | [`props`](src/props/mod.rs) | 属性面板：滚动列、可折叠分节、成格的行、分节开合状态 |
 | [`floating`](src/floating/mod.rs) | 可浮出的面板：`FloatablePanel`、窗口规格 `FloatingWindow`、摆放 `place_floating` |
+| [`portal`](src/portal/mod.rs) | 可以自由划分的区域：`Portal`、排布 `PortalLayout`、落点 `PortalTarget`、停靠区 `PortalDock`、面板约定 `PortalPanel` |
 
 ## 调色板
 
@@ -46,6 +52,8 @@ Palette {
 ```
 
 一份填全了的深色调色板在 `Palette` 的文档示例里。
+
+![调色板，浅色主题](docs/screenshots/gallery-light.png)
 
 ## 属性面板
 
@@ -113,6 +121,8 @@ impl Render for Inspector {
 - 每个带输入状态的构件（数值框、滑杆、文字框、下拉、颜色框、色盘）都要一个 `id`，输入状态按它存在窗口里，同一个窗口里别重名。
 - 一开始就收起的分节用 `PropertySections::collapsed(["transform"])` 建。
 
+![属性面板](docs/screenshots/props.png)
+
 ## 输入构件
 
 | 构件 | 函数 | 说明 |
@@ -128,13 +138,71 @@ impl Render for Inspector {
 
 数值框和颜色框不带名称列，放进面板的行里；滑杆、文字框、下拉、开关自带名称列，是一整行。表单里自己排行用 `field_label`、`field_row` 和 `FIELD_LABEL_WIDTH`、`FIELD_GAP`、`FIELD_HEIGHT`。
 
+![输入构件](docs/screenshots/fields.png)
+
 ## 可浮出的面板
 
 一块内容平时画在主窗口里，`FloatablePanel::float` 之后画在单独的悬浮窗口里，同一时刻只画在一处；`dock` 收回来，从标题栏关掉窗口时内容也回到主窗口（经 `FloatingEvent::Closed` 通知）。窗口贴在主窗口旁边，放不下先收窄、再换边，摆放是纯函数 `place_floating`。标题行上的「浮出」按钮长什么样由应用自己画。
 
+![可浮出的面板](docs/screenshots/floating.png)
+
+## 可以自由划分的区域
+
+`Portal` 是一块区域：面板装在页签组里，页签组和横排、竖排任意嵌套。拖页签到另一组的内容上并进去，拖到内容的四边就在那一侧新开一组，拖分割条调大小；左、右、下还可以各挂一条能收起的停靠区。布局、拖放、调大小、存取都在 gpui-kit 自带的 dock 引擎里，这里是一层按 `Palette` 上色的皮，加一套写排布、找落点的 API。
+
+面板是应用自己的视图，实现 `PortalPanel`（在 gpui-kit 的 `Panel` 之上加了标题和标题行尾的 `toolbar` 控件），用 `cx.new` 建出来交给 portal：
+
+```rust,ignore
+let portal = Portal::new("workbench", palette, window, cx);
+
+// 排布：横排、竖排、页签组任意嵌套；格位可以直接写一块面板。
+portal.set_center(
+    PortalLayout::row()
+        .child_sized(PortalLayout::tabs().key("side").panel(sources).panel(layers), 260.0)
+        .child(PortalLayout::column().child(preview).child_percent(inspector, 30.0)),
+    window,
+    cx,
+);
+portal.set_dock(
+    DockPlacement::Bottom,
+    PortalDock::new(PortalLayout::tabs().panel(log)).size(180.0).collapsed(),
+    window,
+    cx,
+);
+// 之后把面板放进已有的排布：并进一条区域、并进某个页签组、或者在它旁边新开一组。
+portal.add_panel(timeline, PortalTarget::group("side"), window, cx);
+portal.add_panel(stats, PortalTarget::beside("side", Placement::Right).sized(240.0), window, cx);
+
+div().size_full().child(portal.view())
+```
+
+排布怎么写（`PortalLayout`）：
+
+| 写法 | 意思 |
+| --- | --- |
+| `row()`、`column()` | 横排、竖排，`child` 任意嵌套 |
+| `child(x)` | 弹性格位，和别的弹性格位平分余下的大小 |
+| `child_sized(x, 260.0)` | 一开始 260 像素，之后可以拖 |
+| `child_percent(x, 30.0)` | 占父容器的百分之几；同一层都写了大小才按比例分 |
+| `tabs().panel(a).panel(b).active(1)` | 页签组，一开始显示第几页 |
+| `.key("side")` | 给容器起名字，之后按名字找它 |
+
+面板往哪儿放（`PortalTarget`）：`region(停靠区)` 并进一条区域的第一个页签组；`group(组)` 并进某个页签组，`at(0)` 指定插在第几页；`beside(组, Placement::Right)` 在某个容器旁边新开一组，`sized` 给新组的大小。「某个组」是 `PortalGroup`：按名字（`"side"`），或者按面板（`PortalGroup::of_panel(&preview)`）。
+
+其余的：
+
+- **停靠区**：`dock` 读它的大小、开没开、能不能收起；`set_dock_open`、`set_dock_size`、`set_dock_collapsible`、`remove_dock` 改。收起的底下那条留着一排页签，点一下重新打开。
+- **查询和改动**：`find`（按名字或面板找容器）、`group_of`、`region_of`、`panels`、`group_panels`、`active_panel`；`move_panel`、`remove_panel`、`select_panel`、`set_split_sizes`；`zoom_in`、`zoom_out` 把一组放大到占满；`set_locked` 锁住不许拖动。没包到的直接读 `read(cx)` 拿到的 `DockArea`。
+- **存取**：`dump(cx)` 写出排布，`load(state, window, cx)` 按它重建，面板靠 `register_panel` 登记的构造函数建；认不出的面板留一块写着自己名字的空面板，下次存盘原样写回去。`on_layout_changed` 在每次改动后通知，存盘的话自己攒一攒。
+- **外观**：`set_palette` 换颜色，`set_options` 配 `PortalOptions`——要不要关闭按钮、放大按钮、停靠区的收起 / 展开按钮，以及页签行上的图标 `PortalIcons`（默认是 gpui-kit 自带的那套，每个都可以换成自己的 svg 路径）。面板自己的按钮放在 `PortalPanel::toolbar` 里，排在页签行的末尾。
+- **名字跟着容器走**：面板被全拖走、分割只剩一格被并掉、排布被整体换掉，或者排布是从存盘恢复的，`PortalGroup::Named` 就找不到了，这时按面板找。
+- 面板拖出窗口变成独立窗口还没做。
+
+![portal：中间左右分栏、上下分栏，左、右、下各一条停靠区](docs/screenshots/portal.png)
+
 ## 约定
 
-- 分节标题行上的折角箭头取自 gpui-kit 的默认图标资产（`gpui_kit::assets::Assets`），应用的 `AssetSource` 要像平常一样带上它。
+- 分节标题行上的折角箭头、页签行上的关闭 / 放大 / 停靠区图标取自 gpui-kit 的默认图标资产（`gpui_kit::assets::Assets`），应用的 `AssetSource` 要像平常一样带上它。
 - 无头测试用 gpui-kit 的 `test-support` 特性：`cargo test`。
 - 界面文字由应用给，构件自己的只有箭头。
 
