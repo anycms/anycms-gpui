@@ -3,6 +3,8 @@
 use std::rc::Rc;
 
 use gpui_kit::component::IndexPath;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::Size;
 use gpui_kit::component::searchable_list::SearchableVec;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::{
@@ -24,6 +26,7 @@ pub struct SelectField<V: Copy + PartialEq + 'static> {
     label: SharedString,
     options: Vec<(V, SharedString)>,
     selected: Option<V>,
+    bare: bool,
     on_change: OnChange<V>,
 }
 
@@ -42,7 +45,16 @@ pub fn select_field<V: Copy + PartialEq + 'static>(
         label: label.into(),
         options,
         selected,
+        bare: false,
         on_change: Rc::new(on_change),
+    }
+}
+
+impl<V: Copy + PartialEq + 'static> SelectField<V> {
+    /// 只有下拉框，不带名称列：放进属性面板的行里（`PropertyRow`），名称由那一行写。
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
     }
 }
 
@@ -82,10 +94,14 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SelectField<V> {
                 select.set_selected_index(wanted_ix, window, cx);
             }
         });
+        let control = Select::new(&select);
+        if self.bare {
+            return control.with_size(Size::Small).into_any_element();
+        }
         field_row(
             self.palette,
             self.label.clone(),
-            Select::new(&select).w(px(240.0)).into_any_element(),
+            control.w(px(240.0)).into_any_element(),
         )
         .into_any_element()
     }

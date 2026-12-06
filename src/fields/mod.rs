@@ -1,7 +1,9 @@
-//! 属性值的输入构件：数值框、滑杆、文字框、下拉、分段、开关、颜色框、色盘。
+//! 属性值的输入构件：数值框、角度框、滑杆、文字框、下拉、分段、图标选项、开关、颜色框、色盘。
 //! 每个构件靠 `id` 在窗口里记自己的输入状态，同一个窗口里别重名。
 //! 自带名称列的（滑杆、文字框、下拉、开关）是完整的一行；不带的（数值框、颜色框、分段）放进面板的行里。
 
+pub mod angle;
+pub mod choice;
 pub mod color;
 pub mod color_wheel;
 pub mod number;
@@ -11,6 +13,8 @@ pub mod slider;
 pub mod text;
 pub mod toggle;
 
+pub use angle::{DIAL_SIZE, angle_field, dial_angle};
+pub use choice::{IconOption, icon_choice};
 pub use color::{ColorField, color_field, format_hex_color, parse_hex_color};
 pub use color_wheel::{
     COLOR_WHEEL_RING, COLOR_WHEEL_SIZE, COLOR_WHEEL_SQUARE, ColorWheel, ColorWheelHit,
@@ -18,7 +22,7 @@ pub use color_wheel::{
     hsv_to_rgb, rgb_to_hsv,
 };
 pub use number::{
-    NumberField, clamp_to_step, number_field, parse_field_value, resolve_field_value,
+    NumberField, axis_color, clamp_to_step, number_field, parse_field_value, resolve_field_value,
 };
 pub use segmented::{segmented, segmented_index, segmented_prefixed};
 pub use select::{SelectField, select_field};
@@ -26,9 +30,20 @@ pub use slider::{SliderField, slider_field};
 pub use text::{TextField, secret_field, text_field};
 pub use toggle::toggle_field;
 
-use gpui_kit::{AnyElement, IntoElement, ParentElement as _, SharedString, Styled, div, px};
+use gpui_kit::{
+    AnyElement, ElementId, IntoElement, ParentElement as _, SharedString, Styled, div, px,
+};
 
 use crate::palette::Palette;
+
+/// 从构件的 id 派生出它部件的 id（名称、输入框）。字符串的 id 原样接后缀：`x` 的输入框是 `x-input`，
+/// 测试里好写；别的写法的 id 只能把整个写法写进去。
+pub(crate) fn part(id: &ElementId, suffix: &str) -> SharedString {
+    match id {
+        ElementId::Name(name) => format!("{name}{suffix}").into(),
+        id => format!("{id:?}{suffix}").into(),
+    }
+}
 
 /// 表单行的栅格：名称列固定这么宽，后面的控件从同一条竖线开始。
 pub const FIELD_LABEL_WIDTH: f32 = 52.0;

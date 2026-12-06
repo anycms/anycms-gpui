@@ -1,18 +1,47 @@
-//! 属性面板：顶上一行标题，下面是一列可折叠的分节，每节里是「名称 + 控件」的行。
-//! 这里只有排版和分节的开合状态；各节放什么、值怎么存由应用决定，输入控件在 `fields`。
+//! 属性面板：参考 IDE 和游戏引擎的检查器——顶上一块选中对象的标题和搜索框，下面一节一节可折叠的分节，
+//! 每节里是「名称 + 控件」的行。这里只有排版和开合状态；各节放什么、值怎么存由应用决定，输入控件在 `fields`。
+//!
+//! 新的做法是一块 [`PropertyPanel`]，带着一份 [`PropertyStyle`]，一节一节往上加；
+//! 样式定了分节标题行长什么样、名称和控件怎么排，四套现成的在它上面。老的自由函数
+//! （[`property_panel`]、[`property_section`]、[`property_row`] 那一套）照旧能用。
+//!
+//! ```no_run
+//! use anycms_gpui::{Palette, PropertyPanel, PropertyStyle};
+//! use gpui_kit::IntoElement;
+//!
+//! fn inspector(p: Palette) -> impl IntoElement {
+//!     PropertyPanel::new(p, PropertyStyle::inspector(), "inspector")
+//!         .section("transform", "变换", true, |_, _, _| {})
+//!         .row("位置", gpui_kit::div())
+//!         .section("color", "颜色", true, |_, _, _| {})
+//!         .row("填充", gpui_kit::div())
+//! }
+//! ```
+
+mod panel;
+mod row;
+mod search;
+mod section;
+mod shared;
+mod style;
 
 use std::collections::HashSet;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled, TestSupportExt as _, Window, div, px, svg,
+    AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
+    TestSupportExt as _, Window, div, px,
 };
 
 use crate::fields::{FIELD_GAP, FIELD_HEIGHT, FIELD_LABEL_WIDTH};
 use crate::palette::Palette;
+
+pub use panel::{PropertyEmpty, PropertyHeader, PropertyPanel};
+pub use row::{PropertyGroup, PropertyRow, property_check, property_group, property_switch};
+pub use search::{PropertyFilter, PropertySearch};
+pub use section::PropertySection;
+pub use style::{Density, PropertyIcons, PropertyStyle, RowLayout, SectionLook, Side};
 
 /// 属性面板里各分节开没开：记着收起的那些，没记下的都算展开。
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -35,6 +64,15 @@ impl PropertySections {
     /// 把几节收起来。
     pub fn collapse(&mut self, keys: impl IntoIterator<Item = &'static str>) {
         self.collapsed.extend(keys);
+    }
+
+    /// 全部展开；返回有没有因此变了。
+    pub fn expand_all(&mut self) -> bool {
+        if self.collapsed.is_empty() {
+            return false;
+        }
+        self.collapsed.clear();
+        true
     }
 
     /// 把一节设成展开或收起；返回有没有因此变了。
@@ -69,7 +107,7 @@ pub fn property_panel(id: impl Into<ElementId>) -> Stateful<Div> {
         .overflow_y_scroll()
 }
 
-/// 可折叠分节的标题行：一个表单行高，小号粗体加细折角箭头；分节之间画一条细线。
+/// 可折叠分节的标题行：一个表单行高，折角箭头在标题前面，悬停有底色；分节之间画一条细线。
 /// 点一下调 `on_toggle`，开合存在应用那里（见 `PropertySections`）。
 pub fn property_section(
     palette: Palette,
@@ -78,11 +116,6 @@ pub fn property_section(
     open: bool,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    let chevron = if open {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
-    };
     div()
         .flex()
         .flex_col()
@@ -92,33 +125,15 @@ pub fn property_section(
         .border_t_1()
         .border_color(palette.border)
         .child(
-            div()
-                .id(id)
-                .test_support()
-                .h(px(FIELD_HEIGHT))
-                .flex_shrink_0()
-                .rounded(palette.r_sm)
-                .cursor_pointer()
-                .hover(move |s| s.bg(palette.button_hover_bg))
-                .on_click(move |event, window, cx| on_toggle(event, window, cx))
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text_primary)
-                        .child(title.into()),
-                )
-                .child(
-                    svg()
-                        .path(chevron.path())
-                        .flex_shrink_0()
-                        .size(px(14.0))
-                        .text_color(palette.text_faint),
-                ),
+            PropertySection::new(
+                palette,
+                PropertyStyle::classic(),
+                id,
+                title,
+                open,
+                on_toggle,
+            )
+            .into_header(),
         )
 }
 
