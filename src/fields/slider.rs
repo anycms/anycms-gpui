@@ -1,0 +1,185 @@
+//! 滑杆：滑块加数值框，回车或失焦时把数值夹进范围并应用。
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, AppContext as _, ElementId, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, SharedString, Styled, Subscription, TestSupportExt as _,
+    Window, div, px,
+};
+
+use super::number::{clamp_to_step, format_field_value, parse_field_value};
+use super::{FIELD_HEIGHT, FIELD_NUMBER_WIDTH, field_row};
+use crate::palette::Palette;
+
+pub type SliderHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
+
+/// 滑杆加数值框；`id` 要在窗口里唯一，输入框和滑块的状态按它保存。
+#[derive(IntoElement)]
+pub struct SliderField {
+    id: ElementId,
+    palette: Palette,
+    label: SharedString,
+    value: f32,
+    min: f32,
+    max: f32,
+    step: f32,
+    suffix: Option<SharedString>,
+    disabled: bool,
+    on_change: SliderHandler,
+}
+
+/// 滑杆加数值框。
+#[allow(clippy::too_many_arguments)]
+pub fn slider_field(
+    palette: Palette,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    value: f32,
+    min: f32,
+    max: f32,
+    step: f32,
+    suffix: Option<SharedString>,
+    on_change: impl Fn(f32, &mut Window, &mut App) + 'static,
+) -> SliderField {
+    SliderField {
+        id: id.into(),
+        palette,
+        label: label.into(),
+        value: clamp_to_step(value, min, max, step),
+        min,
+        max,
+        step,
+        suffix,
+        disabled: false,
+        on_change: Rc::new(on_change),
+    }
+}
+
+impl SliderField {
+    /// 置灰并不响应；数值照旧显示。
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+struct SliderFieldState {
+    slider: Entity<SliderState>,
+    input: Entity<InputState>,
+    disabled: Rc<Cell<bool>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl RenderOnce for SliderField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (min, max, step, value) = (self.min, self.max, self.step, self.value);
+        let on_change = self.on_change.clone();
+        let state = window.use_keyed_state(self.id.clone(), cx, move |window, cx| {
+            let slider = cx.new(|_| {
+                SliderState::new()
+                    .min(min)
+                    .max(max)
+                    .step(step)
+                    .default_value(value)
+            });
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).default_value(format_field_value(value, step))
+            });
+            let disabled = Rc::new(Cell::new(false));
+            let on_slider_change = on_change.clone();
+            let slider_disabled = Rc::clone(&disabled);
+            let on_slider = cx.subscribe_in(&slider, window, move |_, _, event, window, cx| {
+                if slider_disabled.get() {
+                    return;
+                }
+                let (SliderEvent::Release(v) | SliderEvent::Change(v)) = event;
+                on_slider_change(clamp_to_step(v.end(), min, max, step), window, cx);
+            });
+            let input_disabled = Rc::clone(&disabled);
+            let on_input =
+                cx.subscribe_in(
+                    &input,
+                    window,
+                    move |_, state, event, window, cx| match event {
+                        InputEvent::Change => {}
+                        InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                            if input_disabled.get() {
+                                return;
+                            }
+                            if let Some(v) =
+                                parse_field_value(&state.read(cx).value(), min, max, step)
+                            {
+                                on_change(v, window, cx);
+                            }
+                        }
+                        InputEvent::Focus => {}
+                    },
+                );
+            SliderFieldState {
+                slider,
+                input,
+                disabled,
+                _subscriptions: vec![on_slider, on_input],
+            }
+        });
+        state.read(cx).disabled.set(self.disabled);
+        let input = state.read(cx).input.clone();
+        input.update(cx, |input, cx| {
+            let current = input.value();
+            let wanted = SharedString::from(format_field_value(value, step));
+            if current != wanted && !input.focus_handle(cx).is_focused(window) {
+                input.set_value(wanted, window, cx);
+            }
+        });
+        state.read(cx).slider.clone().update(cx, |slider, cx| {
+            if (slider.value().end() - value).abs() > f32::EPSILON {
+                slider.set_value(value, window, cx);
+            }
+        });
+        let slider = state.read(cx).slider.clone();
+        let input = state.read(cx).input.clone();
+        let control = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(self.palette.gap_sm)
+            .flex_1()
+            .min_w(px(0.0))
+            .child(
+                Slider::new(&slider)
+                    .flex_1()
+                    .disabled(self.disabled)
+                    .bg(self.palette.accent_bg)
+                    .text_color(self.palette.accent_bg),
+            )
+            .child(
+                Input::new(&input)
+                    .w(px(FIELD_NUMBER_WIDTH))
+                    .flex_shrink_0()
+                    .h(px(FIELD_HEIGHT))
+                    .disabled(self.disabled),
+            )
+            .when_some(self.suffix.clone(), |d, suffix| {
+                d.child(
+                    div()
+                        .text_sm()
+                        .text_color(self.palette.text_muted)
+                        .child(suffix),
+                )
+            });
+        div()
+            .id(self.id.clone())
+            .test_support()
+            .child(field_row(
+                self.palette,
+                self.label.clone(),
+                control.into_any_element(),
+            ))
+            .into_any_element()
+    }
+}

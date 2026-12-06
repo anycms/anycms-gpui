@@ -1,0 +1,27 @@
+[package]
+name = "anycms-gpui"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+authors = ["Liangdi <wu@liangdi.me>"]
+repository = "https://github.com/anycms/anycms-gpui"
+description = "Reusable UI components for GPUI desktop apps: floatable panels, property panel layout and property value inputs"
+keywords = ["gpui", "gui", "ui", "components", "desktop"]
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+
+[dependencies]
+gpui-kit = "0.12.0"
+# 色盘的色相环位图；和 gpui-kit 用的同一个 image 大版本。
+image = { version = "0.25.10", default-features = false }
+tracing = "0.1.44"
+
+[dev-dependencies]
+gpui-kit = { version = "0.12.0", features = ["test-support"] }

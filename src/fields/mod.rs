@@ -1,0 +1,65 @@
+//! 属性值的输入构件：数值框、滑杆、文字框、下拉、分段、开关、颜色框、色盘。
+//! 每个构件靠 `id` 在窗口里记自己的输入状态，同一个窗口里别重名。
+//! 自带名称列的（滑杆、文字框、下拉、开关）是完整的一行；不带的（数值框、颜色框、分段）放进面板的行里。
+
+pub mod color;
+pub mod color_wheel;
+pub mod number;
+pub mod segmented;
+pub mod select;
+pub mod slider;
+pub mod text;
+pub mod toggle;
+
+pub use color::{ColorField, color_field, format_hex_color, parse_hex_color};
+pub use color_wheel::{
+    COLOR_WHEEL_RING, COLOR_WHEEL_SIZE, COLOR_WHEEL_SQUARE, ColorWheel, ColorWheelHit,
+    ColorWheelZone, color_wheel, color_wheel_color, color_wheel_drag_hit, color_wheel_hit,
+    hsv_to_rgb, rgb_to_hsv,
+};
+pub use number::{
+    NumberField, clamp_to_step, number_field, parse_field_value, resolve_field_value,
+};
+pub use segmented::{segmented, segmented_index, segmented_prefixed};
+pub use select::{SelectField, select_field};
+pub use slider::{SliderField, slider_field};
+pub use text::{TextField, secret_field, text_field};
+pub use toggle::toggle_field;
+
+use gpui_kit::{AnyElement, IntoElement, ParentElement as _, SharedString, Styled, div, px};
+
+use crate::palette::Palette;
+
+/// 表单行的栅格：名称列固定这么宽，后面的控件从同一条竖线开始。
+pub const FIELD_LABEL_WIDTH: f32 = 52.0;
+/// 名称列和控件之间的间距。
+pub const FIELD_GAP: f32 = 6.0;
+/// 一行表单控件的高度。
+pub const FIELD_HEIGHT: f32 = 26.0;
+/// 滑杆右边数值框的宽度。
+pub const FIELD_NUMBER_WIDTH: f32 = 56.0;
+
+pub fn field_label(palette: Palette, label: SharedString) -> impl IntoElement {
+    div()
+        .w(px(FIELD_LABEL_WIDTH))
+        .flex_shrink_0()
+        .truncate()
+        .text_sm()
+        .text_color(palette.text_muted)
+        .child(label)
+}
+
+/// 表单行：名称列，然后是控件。
+pub fn field_row(palette: Palette, label: SharedString, control: AnyElement) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(FIELD_GAP))
+        .min_h(px(FIELD_HEIGHT))
+        .child(field_label(palette, label))
+        .child(control)
+}
+
+#[cfg(test)]
+mod tests;
