@@ -9,12 +9,13 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Axis, Context, ElementId, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
-    ScrollDelta, Styled as _, TestAppContext, TestSupportExt as _, Window, div, point, px, rgb,
-    size,
+    ScrollDelta, Styled as _, TestAppContext, TestSupportExt as _, Window, WindowBounds, div,
+    point, px, rgb, size,
 };
 
-use super::skin::{close_id, dock_id, tab_id, zoom_id};
+use super::skin::{close_id, dock_id, float_id, tab_id, zoom_id};
 use super::*;
+use crate::floating::FloatingWindow;
 use crate::tabset::TabVariant;
 
 const NAMES: [&str; 6] = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"];
@@ -26,6 +27,12 @@ struct Page {
     removed: Rc<Cell<usize>>,
     /// 标题行尾部放几个控件。
     tools: usize,
+    /// 肯不肯浮出去。
+    floats: bool,
+    /// 浮出去的窗口多大；`None` 用默认的。
+    window: Option<(f32, f32)>,
+    /// 标题拖得很长。
+    long: bool,
 }
 
 fn page(cx: &mut App, ix: usize) -> Entity<Page> {
@@ -34,6 +41,9 @@ fn page(cx: &mut App, ix: usize) -> Entity<Page> {
         focus: cx.focus_handle(),
         removed: Rc::default(),
         tools: 0,
+        floats: true,
+        window: None,
+        long: false,
     })
 }
 
@@ -63,7 +73,11 @@ impl Render for Page {
 
 impl PortalPanel for Page {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        format!("页 {}", self.name)
+        format!(
+            "页 {}{}",
+            self.name,
+            "很长很长".repeat(self.long as usize * 20)
+        )
     }
 
     fn toolbar(&mut self, _: &mut Window, _: &mut Context<Self>) -> Vec<AnyElement> {
@@ -77,6 +91,19 @@ impl PortalPanel for Page {
                     .into_any_element()
             })
             .collect()
+    }
+
+    fn floatable(&self, _: &App) -> bool {
+        self.floats
+    }
+
+    fn floating_window(&self) -> FloatingWindow {
+        FloatingWindow {
+            title: self.name.into(),
+            size: self.window.unwrap_or((480.0, 320.0)),
+            min_size: (280.0, 180.0),
+            narrowest: 280.0,
+        }
     }
 }
 
@@ -638,6 +665,9 @@ fn rebuild(state: &PanelState, _: &mut Window, cx: &mut App) -> Entity<Page> {
         focus: cx.focus_handle(),
         removed: Rc::default(),
         tools: 0,
+        floats: true,
+        window: None,
+        long: false,
     })
 }
 
@@ -726,16 +756,17 @@ fn a_layout_round_trips_through_dump_and_load() {
 }
 
 /// 叫这个名字的面板。
+fn named_in(portal: &Portal, region: DockPlacement, name: &str, cx: &App) -> Option<PanelId> {
+    portal.panels(region, cx).into_iter().find(|id| {
+        portal
+            .read(cx)
+            .panel(*id)
+            .is_some_and(|view| view.panel_name(cx) == name)
+    })
+}
+
 fn named(portal: &Portal, name: &str, cx: &App) -> Option<PanelId> {
-    portal
-        .panels(DockPlacement::Center, cx)
-        .into_iter()
-        .find(|id| {
-            portal
-                .read(cx)
-                .panel(*id)
-                .is_some_and(|view| view.panel_name(cx) == name)
-        })
+    named_in(portal, DockPlacement::Center, name, cx)
 }
 
 #[test]
@@ -1347,5 +1378,732 @@ fn a_divider_shows_its_handle_under_the_pointer() {
         window.simulate_mouse_move(point(px(150.0), px(300.0)), cx);
         frames(window, cx);
         assert!(!is_shown(window, "portal-handle-pill"), "移开就收回去");
+    });
+}
+
+/// 浮出去的那扇窗口里标题的元素 id。
+fn float_title(panel: PanelId) -> ElementId {
+    ("portal-float-title", panel.as_u64()).into()
+}
+
+/// 浮出去的那扇窗口里「收回」按钮的元素 id。
+fn dock_back(panel: PanelId) -> ElementId {
+    ("portal-dock-back", panel.as_u64()).into()
+}
+
+/// 窗口还开着没。
+fn is_open(handle: AnyWindowHandle, cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| handle.update(cx, |_, _, _| ()).is_ok())
+}
+
+/// 在浮出去的那扇窗口里做点事。
+fn in_window(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    run: impl FnOnce(&mut Window, &mut App),
+) {
+    cx.update_window(handle, |_, window, cx| run(window, cx))
+        .expect("窗口开着");
+}
+
+/// 一组三页，第二页是当前页。
+fn three_pages(cx: &mut TestAppContext) -> Fixture {
+    open(cx, 3, |portal, pages, window, cx| {
+        portal.set_center(
+            PortalLayout::tabs()
+                .panel(pages[0].clone())
+                .panel(pages[1].clone())
+                .panel(pages[2].clone())
+                .active(1),
+            window,
+            cx,
+        );
+    })
+}
+
+/// 拖着 `page` 的页签到 `to` 松手。
+fn drag_tab(window: &mut Window, cx: &mut App, page: &Entity<Page>, to: Point<Pixels>) {
+    frames(window, cx);
+    let from = center_of(window, tab_id(id(page)));
+    window.drag(from, to, cx);
+}
+
+#[test]
+fn the_float_button_opens_a_window_and_docking_puts_the_page_back() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = three_pages(&mut cx);
+    let (alpha, beta, gamma) = (id(&f.pages[0]), id(&f.pages[1]), id(&f.pages[2]));
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        // 浮出按钮只在当前页上，排在放大按钮前面。
+        assert!(window.try_find(float_id(beta)).is_some());
+        assert!(window.try_find(float_id(alpha)).is_none());
+        let group = f.portal.group_of(beta, cx).expect("在一组里");
+        assert!(
+            window.find(float_id(beta)).bounds().right()
+                <= window.find(zoom_id(group)).bounds().left()
+        );
+        window.click(float_id(beta), cx);
+        assert!(
+            f.portal.is_floating(&f.pages[1], cx),
+            "窗口还没开出来也算浮着"
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 2);
+
+    // 主窗口里那一页没了，后面那页补上来；面板画在自己的窗口里，带着标题和收回的按钮。
+    let floating = cx
+        .update(|cx| f.portal.floating_window(&f.pages[1], cx))
+        .expect("浮着");
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        let rest = [ids(&f.pages[0..1]), ids(&f.pages[2..])].concat();
+        assert_eq!(f.portal.panels(DockPlacement::Center, cx), rest);
+        assert!(is_shown(window, "gamma"), "后面那页补上来");
+        assert!(!is_shown(window, "beta"));
+        assert_eq!(
+            f.pages[1].read(cx).removed.get(),
+            1,
+            "浮出去时被告知 on_removed"
+        );
+        assert!(
+            window.try_find(float_id(gamma)).is_some(),
+            "补上来的那页带着它的浮出按钮"
+        );
+    });
+    let sized = Rc::new(Cell::new(None::<WindowBounds>));
+    in_window(&mut cx, floating, |window, cx| {
+        frames(window, cx);
+        assert!(is_shown(window, "beta"), "面板画在浮出去的窗口里");
+        assert!(window.try_find(float_title(beta)).is_some());
+        assert!(window.try_find(dock_back(beta)).is_some());
+        let bar = window.find("portal-floating-bar").bounds();
+        let content = window.find("beta").bounds();
+        assert!(content.top() >= bar.bottom(), "内容在标题行下面");
+        assert_eq!(
+            (content.size.width, content.size.height + bar.size.height),
+            (px(480.0), px(320.0)),
+            "标题行加内容框占满整扇窗口"
+        );
+        sized.set(Some(window.window_bounds()));
+        window.click(dock_back(beta), cx);
+    });
+    cx.run_until_parked();
+    assert!(!is_open(floating, &mut cx), "收回之后窗口没了");
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        assert!(!f.portal.is_floating(&f.pages[1], cx));
+        assert!(f.portal.floating_window(&f.pages[1], cx).is_none());
+        assert_eq!(f.portal.panels(DockPlacement::Center, cx), ids(&f.pages));
+        assert!(is_shown(window, "beta"), "回到原来那一页，还是当前页");
+    });
+    let Some(WindowBounds::Windowed(bounds)) = sized.get() else {
+        panic!("普通窗口");
+    };
+    assert_eq!(bounds.size, size(px(480.0), px(320.0)));
+}
+
+#[test]
+fn float_panel_and_dock_panel_do_the_same_from_code() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = three_pages(&mut cx);
+    let stray = cx.update(|cx| page(cx, 3));
+    with(&mut cx, &f, |window, cx| {
+        assert!(f.portal.float_panel(&f.pages[2], window, cx));
+        assert!(!f.portal.is_floating(&f.pages[0], cx));
+        // 已经浮着再浮：不开第二扇。
+        assert!(f.portal.float_panel(&f.pages[2], window, cx));
+        // 没放进 portal 的面板浮不出去。
+        assert!(!f.portal.float_panel(&stray, window, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 2);
+    let floating = cx
+        .update(|cx| f.portal.floating_window(&f.pages[2], cx))
+        .expect("浮着");
+    with(&mut cx, &f, |window, cx| {
+        assert!(f.portal.dock_panel(&f.pages[2], window, cx));
+        assert!(
+            !f.portal.dock_panel(&f.pages[2], window, cx),
+            "没浮着就没什么可收"
+        );
+    });
+    assert!(!is_open(floating, &mut cx));
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        assert_eq!(f.portal.panels(DockPlacement::Center, cx), ids(&f.pages));
+        assert!(is_shown(window, "beta"), "不是当前页，回来也不抢");
+        assert_eq!(
+            f.portal
+                .active_panel(f.portal.group_of(id(&f.pages[1]), cx).unwrap(), cx),
+            Some(id(&f.pages[1]))
+        );
+    });
+}
+
+#[test]
+fn a_window_closed_by_code_sends_the_page_home_at_the_next_question() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = three_pages(&mut cx);
+    with(&mut cx, &f, |window, cx| {
+        f.portal.float_panel(&f.pages[1], window, cx);
+    });
+    cx.run_until_parked();
+    let floating = cx
+        .update(|cx| f.portal.floating_window(&f.pages[1], cx))
+        .expect("浮着");
+    cx.update(|cx| {
+        cx.update_window(floating, |_, window, _| window.remove_window())
+            .expect("关窗口");
+    });
+    cx.run_until_parked();
+    with(&mut cx, &f, |_, cx| {
+        assert!(!f.portal.is_floating(&f.pages[1], cx));
+    });
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        assert!(is_shown(window, "beta"), "放回去排在这次更新之后");
+        assert_eq!(f.portal.panels(DockPlacement::Center, cx), ids(&f.pages));
+    });
+}
+
+#[test]
+fn a_lone_page_comes_back_as_its_own_group_where_it_was() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = open(&mut cx, 3, |portal, pages, window, cx| {
+        portal.set_center(
+            PortalLayout::row()
+                .child_sized(pages[0].clone(), 240.0)
+                .child(pages[1].clone())
+                .child_sized(pages[2].clone(), 200.0),
+            window,
+            cx,
+        );
+    });
+    let mut before = Vec::new();
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        before = [
+            width(window, "alpha"),
+            width(window, "beta"),
+            width(window, "gamma"),
+        ]
+        .to_vec();
+        window.click(float_id(id(&f.pages[0])), cx);
+    });
+    let (beta, gamma) = (
+        cx.update(|cx| f.portal.group_of(id(&f.pages[1]), cx)),
+        cx.update(|cx| f.portal.group_of(id(&f.pages[2]), cx)),
+    );
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        assert!(!is_shown(window, "alpha"), "它那一组跟着它走了");
+        assert!(width(window, "beta") > before[1], "旁边的补上来");
+        f.portal.dock_panel(&f.pages[0], window, cx);
+    });
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        assert!(is_shown(window, "alpha"));
+        assert_eq!(
+            before,
+            [
+                width(window, "alpha"),
+                width(window, "beta"),
+                width(window, "gamma")
+            ],
+            "回来之后和浮出去之前一模一样"
+        );
+        assert_eq!(
+            (
+                f.portal.group_of(id(&f.pages[1]), cx),
+                f.portal.group_of(id(&f.pages[2]), cx),
+            ),
+            (beta, gamma),
+            "旁边两组没动"
+        );
+    });
+}
+
+#[test]
+fn a_page_with_nowhere_to_go_back_to_joins_the_first_group() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = open(&mut cx, 3, |portal, pages, window, cx| {
+        portal.set_center(
+            PortalLayout::row()
+                .child(pages[0].clone())
+                .child(pages[1].clone())
+                .child(pages[2].clone()),
+            window,
+            cx,
+        );
+    });
+    with(&mut cx, &f, |window, cx| {
+        f.portal.float_panel(&f.pages[1], window, cx);
+    });
+    cx.run_until_parked();
+    // 浮着的时候它两边那一组都没了。
+    with(&mut cx, &f, |window, cx| {
+        f.portal.remove_panel(f.pages[0].clone(), window, cx);
+        f.portal.remove_panel(f.pages[2].clone(), window, cx);
+        f.portal.dock_panel(&f.pages[1], window, cx);
+    });
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        assert!(is_shown(window, "beta"), "区域空了，它自己成一组");
+        assert_eq!(
+            f.portal.panels(DockPlacement::Center, cx),
+            ids(&f.pages[1..2])
+        );
+    });
+}
+
+#[test]
+fn dragging_a_tab_out_of_the_window_floats_it() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = open(&mut cx, 2, |portal, pages, window, cx| {
+        portal.set_center(
+            PortalLayout::row()
+                .child_sized(
+                    PortalLayout::tabs().key("side").panel(pages[0].clone()),
+                    300.0,
+                )
+                .child(pages[1].clone()),
+            window,
+            cx,
+        );
+    });
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        // 出了窗口不到 16：擦着窗口边过，不算。
+        drag_tab(window, cx, &f.pages[0], point(px(1008.0), px(400.0)));
+        frames(window, cx);
+        assert!(!f.portal.is_floating(&f.pages[0], cx));
+        // 再远一点：松手之前就浮出去。
+        drag_tab(window, cx, &f.pages[0], point(px(1100.0), px(400.0)));
+        assert!(f.portal.is_floating(&f.pages[0], cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 2);
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        assert_eq!(
+            f.portal.panels(DockPlacement::Center, cx),
+            ids(&f.pages[1..])
+        );
+        assert!(is_shown(window, "beta"));
+        // 拖动已经结束了：鼠标再动、松手都不该再有动静。
+        window.simulate_mouse_move(point(px(1100.0), px(400.0)), cx);
+        f.portal.dock_panel(&f.pages[0], window, cx);
+    });
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        assert!(is_shown(window, "alpha"), "和点按钮浮出去的走同一条路");
+    });
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+}
+
+#[test]
+fn floating_can_be_turned_off_for_the_portal_or_for_one_page() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = open(&mut cx, 2, |portal, pages, window, cx| {
+        pages[1].update(cx, |page, _| page.floats = false);
+        portal.set_center(
+            PortalLayout::tabs()
+                .panel(pages[0].clone())
+                .panel(pages[1].clone())
+                .active(1),
+            window,
+            cx,
+        );
+    });
+    let (alpha, beta) = (id(&f.pages[0]), id(&f.pages[1]));
+    let out = point(px(1100.0), px(400.0));
+    // 这一块页签上不给浮：没有按钮，拖出去也不浮。用代码调照浮。
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        assert!(window.try_find(float_id(beta)).is_none());
+        assert!(
+            window.try_find(float_id(alpha)).is_none(),
+            "按钮只在当前页上"
+        );
+        drag_tab(window, cx, &f.pages[1], out);
+        assert!(!f.portal.is_floating(&f.pages[1], cx));
+        assert!(is_shown(window, "beta"));
+    });
+    with(&mut cx, &f, |window, cx| {
+        assert!(f.portal.float_panel(&f.pages[1], window, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 2);
+    with(&mut cx, &f, |window, cx| {
+        assert!(f.portal.dock_panel(&f.pages[1], window, cx));
+    });
+
+    // 换一块肯浮的页当当前页，看选项和锁。
+    with(&mut cx, &f, |window, cx| {
+        window.click(tab_id(alpha), cx);
+    });
+    with(&mut cx, &f, |_, cx| {
+        f.portal.set_options(
+            PortalOptions {
+                floating: false,
+                ..PortalOptions::default()
+            },
+            cx,
+        );
+    });
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        assert!(is_shown(window, "alpha"));
+        assert!(
+            window.try_find(float_id(alpha)).is_none(),
+            "整块区域关掉：没有按钮"
+        );
+        drag_tab(window, cx, &f.pages[0], out);
+        assert!(!f.portal.is_floating(&f.pages[0], cx));
+        assert_eq!(f.portal.panels(DockPlacement::Center, cx), ids(&f.pages));
+        f.portal.set_options(PortalOptions::default(), cx);
+        f.portal.set_locked(true, window, cx);
+    });
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        assert!(
+            window.try_find(float_id(alpha)).is_none(),
+            "锁上：按钮收起来"
+        );
+        drag_tab(window, cx, &f.pages[0], out);
+        assert!(
+            !f.portal.is_floating(&f.pages[0], cx),
+            "锁上同拖动一样不许浮"
+        );
+        f.portal.set_locked(false, window, cx);
+    });
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        assert!(window.try_find(float_id(alpha)).is_some());
+    });
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+}
+
+#[test]
+fn dump_writes_floating_pages_back_where_they_came_from() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = open(&mut cx, 3, |portal, pages, window, cx| {
+        for name in NAMES {
+            portal.register_panel(cx, name, rebuild);
+        }
+        portal.set_center(
+            PortalLayout::row()
+                .child_sized(
+                    PortalLayout::tabs()
+                        .panel(pages[0].clone())
+                        .panel(pages[1].clone())
+                        .active(0),
+                    240.0,
+                )
+                .child(pages[2].clone()),
+            window,
+            cx,
+        );
+    });
+    // 一组里的第二页（不是当前页），和单独一组的第三页。
+    with(&mut cx, &f, |window, cx| {
+        f.portal.float_panel(&f.pages[1], window, cx);
+        f.portal.float_panel(&f.pages[2], window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 3);
+    cx.update_window(f.window, |_, window, cx| {
+        assert!(f.portal.is_floating(&f.pages[1], cx), "存盘不动眼前的排布");
+        let state = f.portal.dump(cx);
+        f.portal.load(state, window, cx).expect("装回去");
+    })
+    .expect("窗口开着");
+    assert_eq!(
+        cx.update(|cx| cx.windows().len()),
+        1,
+        "装排布时浮着的窗口关掉"
+    );
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        let names: Vec<_> = f
+            .portal
+            .panels(DockPlacement::Center, cx)
+            .into_iter()
+            .map(|id| f.portal.read(cx).panel(id).map(|view| view.panel_name(cx)))
+            .collect();
+        assert_eq!(names, [Some("alpha"), Some("beta"), Some("gamma")]);
+        assert_eq!(width(window, "alpha"), px(240.0));
+        let side = f
+            .portal
+            .group_of(named(&f.portal, "alpha", cx).unwrap(), cx)
+            .unwrap();
+        assert_eq!(
+            f.portal.active_panel(side, cx),
+            named(&f.portal, "alpha", cx),
+            "存盘时不是当前页，装回来也不是"
+        );
+    });
+}
+
+/// 区域里的面板各叫什么，从左到右、从上到下。
+fn names(portal: &Portal, region: DockPlacement, cx: &App) -> Vec<&'static str> {
+    portal
+        .panels(region, cx)
+        .into_iter()
+        .map(|id| {
+            portal
+                .read(cx)
+                .panel(id)
+                .map_or("", |view| view.panel_name(cx))
+        })
+        .collect()
+}
+
+#[test]
+fn the_floating_window_takes_its_size_from_the_page() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = open(&mut cx, 1, |portal, pages, window, cx| {
+        pages[0].update(cx, |page, _| page.window = Some((320.0, 200.0)));
+        portal.set_center(PortalLayout::tabs().panel(pages[0].clone()), window, cx);
+    });
+    with(&mut cx, &f, |window, cx| {
+        f.portal.float_panel(&f.pages[0], window, cx);
+    });
+    cx.run_until_parked();
+    let floating = cx
+        .update(|cx| f.portal.floating_window(&f.pages[0], cx))
+        .expect("浮着");
+    in_window(&mut cx, floating, |window, _| {
+        let WindowBounds::Windowed(bounds) = window.window_bounds() else {
+            panic!("普通窗口");
+        };
+        assert_eq!(bounds.size, size(px(320.0), px(200.0)));
+    });
+}
+
+#[test]
+fn a_page_floated_from_a_dock_goes_back_to_the_dock() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = open(&mut cx, 4, |portal, pages, window, cx| {
+        for name in NAMES {
+            portal.register_panel(cx, name, rebuild);
+        }
+        portal.set_center(
+            PortalLayout::tabs()
+                .panel(pages[0].clone())
+                .panel(pages[1].clone()),
+            window,
+            cx,
+        );
+        portal.set_dock(
+            DockPlacement::Bottom,
+            PortalDock::new(
+                PortalLayout::tabs()
+                    .panel(pages[2].clone())
+                    .panel(pages[3].clone()),
+            ),
+            window,
+            cx,
+        );
+    });
+    // 停靠区里不是当前页的那块浮出去。
+    with(&mut cx, &f, |window, cx| {
+        f.portal.float_panel(&f.pages[3], window, cx);
+    });
+    cx.run_until_parked();
+    let floating = cx
+        .update(|cx| f.portal.floating_window(&f.pages[3], cx))
+        .expect("浮着");
+    with(&mut cx, &f, |_, cx| {
+        assert_eq!(names(&f.portal, DockPlacement::Bottom, cx), ["gamma"]);
+        assert!(
+            f.portal.dock(DockPlacement::Bottom, cx).is_some(),
+            "停靠区还在"
+        );
+    });
+    cx.update(|cx| {
+        cx.update_window(floating, |_, window, _| window.remove_window())
+            .expect("关窗口");
+    });
+    cx.run_until_parked();
+    with(&mut cx, &f, |_, cx| {
+        assert!(!f.portal.is_floating(&f.pages[3], cx), "问到的时候它回去了");
+    });
+    with(&mut cx, &f, |_, cx| {
+        assert_eq!(
+            names(&f.portal, DockPlacement::Bottom, cx),
+            ["gamma", "delta"]
+        );
+        let group = f.portal.group_of(id(&f.pages[2]), cx).unwrap();
+        assert_eq!(
+            f.portal.active_panel(group, cx),
+            Some(id(&f.pages[2])),
+            "不抢当前页"
+        );
+    });
+
+    // 停靠区里当前页浮着的时候存盘：装回来它还在停靠区里，还是当前页。
+    with(&mut cx, &f, |window, cx| {
+        f.portal.float_panel(&f.pages[2], window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 2);
+    cx.update_window(f.window, |_, window, cx| {
+        let state = f.portal.dump(cx);
+        f.portal.load(state, window, cx).expect("装回去");
+    })
+    .expect("窗口开着");
+    with(&mut cx, &f, |_, cx| {
+        assert_eq!(
+            names(&f.portal, DockPlacement::Bottom, cx),
+            ["gamma", "delta"]
+        );
+        let gamma = || named_in(&f.portal, DockPlacement::Bottom, "gamma", cx);
+        let group = f.portal.group_of(gamma().unwrap(), cx).unwrap();
+        assert_eq!(f.portal.active_panel(group, cx), gamma());
+    });
+}
+
+#[test]
+fn replacing_a_layout_takes_the_pages_floated_from_it_away() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = three_pages(&mut cx);
+    with(&mut cx, &f, |window, cx| {
+        f.portal.float_panel(&f.pages[1], window, cx);
+    });
+    cx.run_until_parked();
+    let floating = cx
+        .update(|cx| f.portal.floating_window(&f.pages[1], cx))
+        .expect("浮着");
+    with(&mut cx, &f, |window, cx| {
+        f.portal
+            .set_center(PortalLayout::tabs().panel(f.pages[2].clone()), window, cx);
+    });
+    assert!(!is_open(floating, &mut cx), "它离开区域，窗口跟着关掉");
+    with(&mut cx, &f, |window, cx| {
+        assert!(!f.portal.is_floating(&f.pages[1], cx));
+        assert_eq!(names(&f.portal, DockPlacement::Center, cx), ["gamma"]);
+        assert!(
+            !f.portal.float_panel(&f.pages[1], window, cx),
+            "已经不在这儿了"
+        );
+    });
+}
+
+#[test]
+fn remove_add_and_move_treat_a_floating_page_like_any_other() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = three_pages(&mut cx);
+    let (alpha, beta, gamma) = (id(&f.pages[0]), id(&f.pages[1]), id(&f.pages[2]));
+    // 放到别的落点：窗口关掉，面板直接落在落点上。
+    with(&mut cx, &f, |window, cx| {
+        f.portal.float_panel(&f.pages[1], window, cx);
+    });
+    cx.run_until_parked();
+    let first = cx
+        .update(|cx| f.portal.floating_window(&f.pages[1], cx))
+        .expect("浮着");
+    with(&mut cx, &f, |window, cx| {
+        f.portal.add_panel(
+            f.pages[1].clone(),
+            PortalTarget::beside(PortalGroup::OfPanel(alpha), Placement::Right),
+            window,
+            cx,
+        );
+    });
+    assert!(!is_open(first, &mut cx));
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        assert_ne!(f.portal.group_of(beta, cx), f.portal.group_of(alpha, cx));
+        assert!(is_shown(window, "beta"));
+    });
+
+    // 拿掉：窗口关掉，面板离开区域。
+    with(&mut cx, &f, |window, cx| {
+        f.portal.float_panel(&f.pages[1], window, cx);
+    });
+    cx.run_until_parked();
+    let second = cx
+        .update(|cx| f.portal.floating_window(&f.pages[1], cx))
+        .expect("浮着");
+    with(&mut cx, &f, |window, cx| {
+        f.portal.remove_panel(f.pages[1].clone(), window, cx);
+    });
+    assert!(!is_open(second, &mut cx));
+    with(&mut cx, &f, |_, cx| {
+        assert!(!f.portal.is_floating(&f.pages[1], cx));
+        assert_eq!(
+            names(&f.portal, DockPlacement::Center, cx),
+            ["alpha", "gamma"]
+        );
+    });
+
+    // 挪：先回到原处，再挪到落点。
+    with(&mut cx, &f, |window, cx| {
+        f.portal.float_panel(&f.pages[2], window, cx);
+    });
+    cx.run_until_parked();
+    with(&mut cx, &f, |window, cx| {
+        f.portal.move_panel(
+            gamma,
+            PortalTarget::region(DockPlacement::Center),
+            window,
+            cx,
+        );
+    });
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+    with(&mut cx, &f, |_, cx| {
+        assert!(!f.portal.is_floating(&f.pages[2], cx));
+        assert_eq!(
+            names(&f.portal, DockPlacement::Center, cx),
+            ["alpha", "gamma"]
+        );
+    });
+}
+
+#[test]
+fn a_long_title_shrinks_and_leaves_room_for_the_dock_button() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = open(&mut cx, 1, |portal, pages, window, cx| {
+        pages[0].update(cx, |page, _| page.long = true);
+        portal.set_center(PortalLayout::tabs().panel(pages[0].clone()), window, cx);
+    });
+    with(&mut cx, &f, |window, cx| {
+        f.portal.float_panel(&f.pages[0], window, cx);
+    });
+    cx.run_until_parked();
+    let floating = cx
+        .update(|cx| f.portal.floating_window(&f.pages[0], cx))
+        .expect("浮着");
+    let alpha = id(&f.pages[0]);
+    in_window(&mut cx, floating, |window, cx| {
+        frames(window, cx);
+        let (bar, title, button) = (
+            window.find("portal-floating-bar").bounds(),
+            window.find(float_title(alpha)).bounds(),
+            window.find(dock_back(alpha)).bounds(),
+        );
+        assert!(title.right() <= button.left(), "标题截断，不压着按钮");
+        assert!(button.right() <= bar.right(), "按钮留在行尾，不出窗口");
+        assert!(
+            title.size.width < px(480.0) - button.size.width,
+            "标题比窗口减去按钮窄"
+        );
     });
 }

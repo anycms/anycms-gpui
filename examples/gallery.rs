@@ -25,12 +25,14 @@ use anycms_gpui::{
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Placement;
 use gpui_kit::base::dock::{Panel, PanelEvent};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, Rgba,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, px, rgb, size,
+    FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement, ParentElement, Render,
+    RenderOnce, Rgba, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled as _, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point,
+    px, rgb, size, transparent_black,
 };
 
 /// 深色的一套。
@@ -120,6 +122,7 @@ fn light_palette() -> Palette {
 struct Log {
     lines: Vec<SharedString>,
     colors: Rc<RefCell<Palette>>,
+    scroll: ScrollHandle,
 }
 
 impl Log {
@@ -134,18 +137,28 @@ impl Render for Log {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let p = *self.colors.borrow();
         div()
-            .id("log-scroll")
+            .id("log")
             .size_full()
-            .overflow_y_scroll()
+            .relative()
             .flex()
             .flex_col()
-            .gap(px(2.0))
-            .p(px(8.0))
-            .children(
-                self.lines
-                    .iter()
-                    .map(|line| div().text_xs().text_color(p.text_muted).child(line.clone())),
+            .child(
+                div()
+                    .id("log-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .p(px(8.0))
+                    .children(
+                        self.lines.iter().map(|line| {
+                            div().text_xs().text_color(p.text_muted).child(line.clone())
+                        }),
+                    ),
             )
+            .child(scrollbar(&self.scroll, "log-scrollbar", p))
     }
 }
 
@@ -472,6 +485,38 @@ impl Page {
         }
     }
 
+    /// 用代码把中间某种面板浮出去（`float`），或者收回来。
+    fn set_floating(
+        &mut self,
+        kind: Kind,
+        float: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let page = self
+            .shared
+            .pages
+            .borrow()
+            .iter()
+            .find(|page| page.read(cx).kind == kind)
+            .cloned();
+        let Some(page) = page else {
+            return;
+        };
+        let portal = self.shared.portal.clone();
+        let done = match float {
+            true => portal.float_panel(&page, window, cx),
+            false => portal.dock_panel(&page, window, cx),
+        };
+        if !done {
+            let why = match float {
+                true => "不在 portal 里，浮不出去",
+                false => "没浮着",
+            };
+            self.shared.note(format!("「{}」{}", kind.title(), why), cx);
+        }
+    }
+
     /// 关掉一页：各块样式选中的页跟着挪到前一期。
     fn close_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
         if ix >= self.tabs.len() {
@@ -525,6 +570,21 @@ impl PortalPanel for Page {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.kind.title()
     }
+
+    /// 导航和日志是这扇窗口的架子，页签上不给浮出去。
+    fn floatable(&self, _: &App) -> bool {
+        !matches!(self.kind, Kind::Nav | Kind::Log)
+    }
+
+    /// 浮出去的窗口标题栏写页签上的标题，不写内部的名字。
+    fn floating_window(&self) -> FloatingWindow {
+        FloatingWindow {
+            title: self.kind.title().into(),
+            size: (480.0, 320.0),
+            min_size: (280.0, 180.0),
+            narrowest: 280.0,
+        }
+    }
 }
 
 impl Render for Page {
@@ -558,16 +618,76 @@ impl Render for Page {
 }
 
 /// 一个能滚动的页面。
-fn sheet(p: Palette, id: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div()
+/// 一页内容：放不下时上下滚，右边常显一条滚动条。
+#[derive(IntoElement)]
+struct Sheet {
+    p: Palette,
+    id: &'static str,
+    children: Vec<AnyElement>,
+}
+
+fn sheet(p: Palette, id: &'static str) -> Sheet {
+    Sheet {
+        p,
+        id,
+        children: Vec::new(),
+    }
+}
+
+impl ParentElement for Sheet {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for Sheet {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = self.p;
+        let scroll = window.use_keyed_state(
+            ElementId::Name(format!("{}-handle", self.id).into()),
+            cx,
+            |_, _| ScrollHandle::new(),
+        );
+        let handle = scroll.read(cx).clone();
+        div()
+            .id(self.id)
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .text_color(p.text_primary)
+            .child(
+                div()
+                    .id(ElementId::Name(format!("{}-scroll", self.id).into()))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&handle)
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .p(px(16.0))
+                    .children(self.children),
+            )
+            .child(scrollbar(
+                &handle,
+                ElementId::Name(format!("{}-scrollbar", self.id).into()),
+                p,
+            ))
+    }
+}
+
+/// 常显的竖向滚动条：细、灰，压在滚动区的右沿上。
+fn scrollbar(handle: &ScrollHandle, id: impl Into<ElementId>, p: Palette) -> impl IntoElement {
+    Scrollbar::vertical(handle)
         .id(id)
-        .size_full()
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .p(px(16.0))
-        .text_color(p.text_primary)
+        .mode(ScrollbarMode::Always)
+        .viewport_from_layout()
+        .styles(|styles| {
+            styles
+                .track(|track| track.bg(transparent_black()))
+                .thumb(|thumb| thumb.bg(Hsla::from(p.text_faint)).inset(px(2.0)))
+                .thumb_hover(|thumb| thumb.bg(Hsla::from(p.text_muted)))
+        })
 }
 
 fn heading(p: Palette, text: &'static str) -> gpui_kit::Div {
@@ -1782,6 +1902,10 @@ impl Page {
                 p,
                 "· 页签行的样子和页签组共用一套 TabStyle：PortalOptions 里的 tab_style 传内置的 TabVariant，或者自己写的样式。默认是 Raised。".into(),
             ))
+            .child(para(
+                p,
+                "· 面板能浮出去：拖着页签出了窗口，或者点页签行尾的浮出按钮，它画进自己的一扇窗口，标题行的样子跟着页签行走；关掉那扇窗口、点它行尾的收回按钮，它回到原来那一页。单独一组的面板回来时还在原来那一格、那么宽。\n· 浮着的时候存盘，它写在原来的页签组里，下次启动排在原处。".into(),
+            ))
             .child(div().text_sm().text_color(p.text_muted).child(state))
             .child(
                 div()
@@ -1837,6 +1961,16 @@ impl Page {
                             let locked = !portal.is_locked(cx);
                             portal.set_locked(locked, window, cx);
                         }
+                    }))
+                    .child(button(p, "p-float", "把「字段」那页浮出去", false, {
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.set_floating(Kind::Fields, true, window, cx);
+                        })
+                    }))
+                    .child(button(p, "p-dock", "把它收回来", false, {
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.set_floating(Kind::Fields, false, window, cx);
+                        })
                     })),
             )
             .into_any_element()
@@ -1993,6 +2127,7 @@ impl Gallery {
         let log = cx.new(|_| Log {
             lines: Vec::new(),
             colors: Rc::clone(&colors),
+            scroll: ScrollHandle::new(),
         });
         let shared = Rc::new(Shared {
             colors,
@@ -2022,6 +2157,11 @@ impl Gallery {
         install(&shared, window, cx);
         if args.iter().any(|arg| arg == "split") {
             install_split(&shared, window, cx);
+        }
+        // `just gallery float portal`：一打开就把「字段」那页浮出去，看那扇窗口长什么样。
+        if args.iter().any(|arg| arg == "float") {
+            let page = shared.pages.borrow()[1].clone();
+            shared.portal.float_panel(&page, window, cx);
         }
         // `just gallery crowded`：一打开就塞满页签，看页签多了怎么滚。
         if args.iter().any(|arg| arg == "crowded") {

@@ -289,7 +289,7 @@ div().size_full().child(portal.view())
 - **停靠区**：`dock` 读它的大小、开没开、能不能收起；`set_dock_open`、`set_dock_size`、`set_dock_collapsible`、`remove_dock` 改。收起的底下那条留着一排页签，点一下重新打开。
 - **查询和改动**：`find`（按名字或面板找容器）、`group_of`、`region_of`、`panels`、`group_panels`、`active_panel`；`move_panel`、`remove_panel`、`select_panel`、`set_split_sizes`；`zoom_in`、`zoom_out` 把一组放大到占满；`set_locked` 锁住不许拖动。没包到的直接读 `read(cx)` 拿到的 `DockArea`。
 - **存取**：`dump(cx)` 写出排布，`load(state, window, cx)` 按它重建，面板靠 `register_panel` 登记的构造函数建；认不出的面板留一块写着自己名字的空面板，下次存盘原样写回去。`on_layout_changed` 在每次改动后通知，存盘的话自己攒一攒。
-- **外观**：`set_palette` 换颜色，`set_options` 配 `PortalOptions`——要不要关闭按钮、放大按钮、停靠区的收起 / 展开按钮，以及页签行上的图标 `PortalIcons`（默认是 gpui-kit 自带的那套，每个都可以换成自己的 svg 路径）。面板自己的按钮放在 `PortalPanel::toolbar` 里，排在页签行的末尾。
+- **外观**：`set_palette` 换颜色，`set_options` 配 `PortalOptions`——要不要关闭按钮、放大按钮、浮出按钮、停靠区的收起 / 展开按钮，以及页签行上的图标 `PortalIcons`（默认是 gpui-kit 自带的那套，每个都可以换成自己的 svg 路径）。面板自己的按钮放在 `PortalPanel::toolbar` 里，排在页签行的末尾。
 - **页签行的样式**：和[页签组](#页签组)共用一套 `TabStyle`。`PortalOptions::tab_style` 传内置的 `TabVariant`，或者自己实现的样式；默认是 `TabVariant::Raised`。内容框跟着样式的 `frame` 走。页签多了先收缩、标题截断，再放不下就顺着滚，换了页当前页自己滚进视野。
 
 ```rust
@@ -302,7 +302,8 @@ let options = PortalOptions {
 portal.set_options(options, cx);
 ```
 - **名字跟着容器走**：面板被全拖走、分割只剩一格被并掉、排布被整体换掉，或者排布是从存盘恢复的，`PortalGroup::Named` 就找不到了，这时按面板找。
-- 面板拖出窗口变成独立窗口还没做。
+- **浮出去**：拖着页签出了窗口，或者点页签行尾的浮出按钮（只在当前页上），面板离开排布、画进自己的一扇窗口，用的是[可浮出的面板](#可浮出的面板)那套机制。标题行照页签行的样子画，行尾是收回的按钮；从标题栏关掉那扇窗口、点收回，面板回到原来那一页，单独一组的面板回到原来那一格、还是那么宽。`float_panel`、`dock_panel` 是同一件事的代码写法，`is_floating`、`floating_window` 查。浮出去时面板被告知 `on_removed`，回来时 `on_added_to`。
+- 浮出去的窗口多大、标题栏写什么由 `PortalPanel::floating_window` 定。`PortalPanel::floatable` 和 `PortalOptions::floating` 管的是页签行上给不给浮，`float_panel` 不看它们；区域锁住或放大着的时候页签浮不出去。存盘时浮着的面板写在原来的页签组里，下次启动排在原处、不浮着。从悬浮窗口里拖着页签拖回来停靠还没做。
 
 ![portal：中间左右分栏、上下分栏，左、右、下各一条停靠区](docs/screenshots/portal.png)
 

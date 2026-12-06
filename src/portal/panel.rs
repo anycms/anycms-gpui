@@ -3,11 +3,13 @@
 
 use std::{any::Any, ops::Deref, sync::Arc};
 
-use gpui_kit::base::dock::{Panel, PanelEvent, PanelId, PanelState, PanelView};
+use gpui_kit::base::dock::{DockArea, Panel, PanelEvent, PanelId, PanelState, PanelView};
 use gpui_kit::{
     AnyElement, AnyView, App, Context, Empty, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, Render, SharedString, Window,
 };
+
+use crate::floating::FloatingWindow;
 
 /// 一块能放进 portal 的面板。
 ///
@@ -55,12 +57,32 @@ pub trait PortalPanel: gpui_kit::base::dock::Panel {
     fn toolbar(&mut self, _: &mut Window, _: &mut Context<Self>) -> Vec<AnyElement> {
         Vec::new()
     }
+
+    /// 页签上给不给浮出去：拖着出了窗口浮不浮、页签行尾有没有浮出按钮。
+    /// 只管页签行上的操作，`Portal::float_panel` 不看它。窗口的架子（导航、日志这类）关掉。
+    fn floatable(&self, _: &App) -> bool {
+        true
+    }
+
+    /// 浮出去之后那扇窗口的样子：标题、多大、最小多大。标题默认取 `panel_name`。
+    fn floating_window(&self) -> FloatingWindow {
+        FloatingWindow {
+            title: SharedString::from(self.panel_name()),
+            size: (480.0, 320.0),
+            min_size: (280.0, 180.0),
+            narrowest: 280.0,
+        }
+    }
 }
 
 /// [`PortalPanel`] 的对象安全版本，给内部拿着异构的面板用。
 pub trait PortalPanelView: PanelView {
     fn title(&self, window: &mut Window, cx: &mut App) -> AnyElement;
     fn toolbar(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement>;
+    fn floatable(&self, cx: &App) -> bool;
+    fn floating_window(&self, cx: &App) -> FloatingWindow;
+    /// 让区域把这块面板拿掉，但面板还归调用方留着。
+    fn detach(&self, area: &mut DockArea, window: &mut Window, cx: &mut Context<DockArea>);
 }
 
 impl<T: PortalPanel> PortalPanelView for Entity<T> {
@@ -70,6 +92,18 @@ impl<T: PortalPanel> PortalPanelView for Entity<T> {
 
     fn toolbar(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         self.update(cx, |this, cx| this.toolbar(window, cx))
+    }
+
+    fn floatable(&self, cx: &App) -> bool {
+        self.read(cx).floatable(cx)
+    }
+
+    fn floating_window(&self, cx: &App) -> FloatingWindow {
+        self.read(cx).floating_window()
+    }
+
+    fn detach(&self, area: &mut DockArea, window: &mut Window, cx: &mut Context<DockArea>) {
+        area.remove_panel(self.clone(), window, cx);
     }
 }
 
@@ -202,5 +236,9 @@ impl Render for MissingPanel {
 impl PortalPanel for MissingPanel {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         SharedString::from(self.state.panel_name.clone())
+    }
+
+    fn floatable(&self, _: &App) -> bool {
+        false
     }
 }

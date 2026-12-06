@@ -1,8 +1,8 @@
 //! portal：一块可以自由划分的区域。面板装在页签组里，页签组和分割任意嵌套；拖页签换组、拖到
 //! 另一组旁边就地分割，拖分割条调大小，左、右、下还可以各挂一条可收起的停靠区。
 //!
-//! 布局树、拖放、调大小、存取都在 gpui-kit 的 dock 引擎里，这里是一层按 `Palette` 上色的皮，
-//! 加上一套写排布、找落点的 API。
+//! 布局树、拖放、调大小、存取都在 gpui-kit 的 dock 引擎里；面板浮出窗口、再回到排布里是这里自己的。
+//! 上面是一层按 `Palette` 上色的皮，加一套写排布、找落点的 API。
 //!
 //! ```no_run
 //! use anycms_gpui::{Palette, Portal, PortalDock, PortalLayout, PortalTarget};
@@ -70,6 +70,9 @@
 //! - 排布是数据：[`PortalLayout`] 写一次交给 `set_center` / `set_dock`，之后用户怎么拖是另一回事，
 //!   想存下来用 `dump`，下次 `load`。
 //! - 面板的 `panel_name` 一旦用了就别改：存下来的排布靠它认面板。
+//! - 面板能浮出去：拖着页签出了窗口，或者点页签行尾的浮出按钮，它画进自己的悬浮窗口；
+//!   从标题栏关掉窗口，它回到原来那一页。`float_panel`、`dock_panel` 是同一件事的代码写法；
+//!   窗口多大由 `PortalPanel::floating_window` 定。
 
 use std::{
     cell::{Cell, RefCell},
@@ -82,14 +85,19 @@ use std::{
 use gpui_kit::base::dock::{
     DockEvent, DropTarget, InsertTarget, PaneNode, PaneRef, PanelView, register_panel,
 };
-use gpui_kit::{App, AppContext as _, Entity, IntoElement, SharedString, Subscription, Window, px};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Entity, IntoElement, SharedString, Subscription, Window,
+    px,
+};
 
 use crate::palette::Palette;
 use crate::tabset::style::{TabStyle, TabVariant};
 
+use floating::Floats;
 use panel::PortalPanelHandle;
 use skin::PortalSkin;
 
+mod floating;
 mod layout;
 mod panel;
 mod skin;
@@ -117,6 +125,10 @@ pub struct PortalOptions {
     /// 页签行上显示收起 / 展开停靠区的按钮：左边那条在中间第一组的行首，右边那条在中间
     /// 最后一组的行尾，底下那条在它自己的页签行首。
     pub dock_buttons: bool,
+    /// 页签能浮出去：拖着页签出了窗口就浮出去，页签行尾显示浮出按钮（只在当前页上）。面板浮出去
+    /// 之后离开排布、画进自己的悬浮窗口，关掉那扇窗口它回到原来那一页。
+    /// 这一项和 `PortalPanel::floatable` 都只管页签行上的操作，`float_panel` 不看。
+    pub floating: bool,
     /// 页签行上的图标。
     pub icons: PortalIcons,
     /// 页签行的样子：内置的 [`TabVariant`]，或者自己实现的 [`TabStyle`]，和页签组用的是同一套。
@@ -129,6 +141,7 @@ impl Default for PortalOptions {
             close_buttons: true,
             zoom_buttons: true,
             dock_buttons: true,
+            floating: true,
             icons: PortalIcons::default(),
             tab_style: Rc::new(TabVariant::Raised),
         }
@@ -141,6 +154,7 @@ impl fmt::Debug for PortalOptions {
             .field("close_buttons", &self.close_buttons)
             .field("zoom_buttons", &self.zoom_buttons)
             .field("dock_buttons", &self.dock_buttons)
+            .field("floating", &self.floating)
             .field("icons", &self.icons)
             .field(
                 "tab_style",
@@ -187,6 +201,10 @@ pub struct PortalIcons {
     pub zoom_in: SharedString,
     /// 从放大回来。
     pub zoom_out: SharedString,
+    /// 页签行尾把当前页浮出去。
+    pub float: SharedString,
+    /// 浮出去的窗口行尾，点了收回。
+    pub dock_back: SharedString,
     /// 停靠区开着时的按钮，点了收起。
     pub dock_left: SharedString,
     /// 停靠区收着时的按钮，点了展开。
@@ -205,6 +223,8 @@ impl Default for PortalIcons {
             close: I::Close.path(),
             zoom_in: I::Maximize.path(),
             zoom_out: I::Minimize.path(),
+            float: I::ExternalLink.path(),
+            dock_back: I::WindowRestore.path(),
             dock_left: I::PanelLeft.path(),
             dock_left_closed: I::PanelLeftOpen.path(),
             dock_right: I::PanelRight.path(),
@@ -216,7 +236,7 @@ impl Default for PortalIcons {
 }
 
 /// 找东西时按这个顺序过一遍每条区域。
-const REGIONS: [DockPlacement; 4] = [
+pub(super) const REGIONS: [DockPlacement; 4] = [
     DockPlacement::Center,
     DockPlacement::Left,
     DockPlacement::Right,
@@ -232,6 +252,7 @@ pub struct Portal {
     keys: Rc<RefCell<HashMap<SharedString, (DockPlacement, NodeId)>>>,
     /// 排了期还没做的放大：`Some(Some(组))` 放大到它，`Some(None)` 还原，`None` 没排期。
     zoom: Rc<Cell<Option<Option<NodeId>>>>,
+    floats: Rc<Floats>,
 }
 
 impl Portal {
@@ -242,9 +263,11 @@ impl Portal {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let skin = Rc::new(PortalSkin::new(palette));
+        let floats = Rc::new(Floats::new());
+        let skin = Rc::new(PortalSkin::new(palette, Rc::clone(&floats)));
         let area = cx.new(|cx| {
             skin.attach(cx.weak_entity());
+            floats.attach(cx.weak_entity());
             DockArea::new(id, None, window, cx).with_renderer(skin.clone())
         });
         Self {
@@ -252,6 +275,7 @@ impl Portal {
             skin,
             keys: Rc::new(RefCell::new(HashMap::new())),
             zoom: Rc::new(Cell::new(None)),
+            floats,
         }
     }
 
@@ -288,8 +312,10 @@ impl Portal {
 
 /// 装排布：中间和三条停靠区。
 impl Portal {
-    /// 换掉中间的排布。原来在那儿的面板离开区域（被告知 `on_removed`），不管它们现在被拖到了哪儿。
+    /// 换掉中间的排布。原来在那儿的面板离开区域（被告知 `on_removed`），不管它们现在被拖到了哪儿、
+    /// 浮没浮着。
     pub fn set_center(&self, layout: PortalLayout, window: &mut Window, cx: &mut App) {
+        self.floats.release(Some(DockPlacement::Center), cx);
         let keys = layout.keys();
         let engine = layout.lower(cx);
         self.area
@@ -297,7 +323,8 @@ impl Portal {
         self.name_containers(DockPlacement::Center, keys, cx);
     }
 
-    /// 换掉一条停靠区里的排布，没有这条停靠区就开一条。原来在别的区域里的面板不受影响。
+    /// 换掉一条停靠区里的排布，没有这条停靠区就开一条。原来在别的区域里的面板不受影响，
+    /// 从这条停靠区浮出去的也离开。
     ///
     /// `spec` 里写了大小、开没开、能不能收起；没写大小的沿用这条停靠区上一次的。
     pub fn set_dock(
@@ -313,6 +340,7 @@ impl Portal {
             open,
             collapsible,
         } = spec;
+        self.floats.release(Some(placement), cx);
         let keys = layout.keys();
         let engine = layout.lower(cx);
         self.area.update(cx, |area, cx| {
@@ -328,8 +356,9 @@ impl Portal {
         self.name_containers(placement, keys, cx);
     }
 
-    /// 整条停靠区拿掉，里面的面板离开区域。
+    /// 整条停靠区拿掉，里面的面板离开区域，从它浮出去的也是。
     pub fn remove_dock(&self, placement: DockPlacement, window: &mut Window, cx: &mut App) {
+        self.floats.release(Some(placement), cx);
         self.area
             .update(cx, |area, cx| area.remove_dock(placement, window, cx));
         self.keys.borrow_mut().retain(|_, (at, _)| *at != placement);
@@ -426,6 +455,8 @@ impl Portal {
         let target = target.into();
         let view: Arc<dyn PanelView> = Arc::new(PortalPanelHandle::new(panel));
         let id = view.panel_id(cx);
+        // 浮着的先收掉窗口，再当新来的放进去。
+        self.floats.discard(id, cx);
         match &target {
             PortalTarget::Region { region, size } => self.area.update(cx, |area, cx| {
                 area.add_panel_view(view, *region, *size, window, cx);
@@ -456,6 +487,7 @@ impl Portal {
         cx: &mut App,
     ) {
         let target = target.into();
+        self.floats.dock(panel, window, cx);
         let insert = match &target {
             PortalTarget::Region { region, .. } => self
                 .area
@@ -486,8 +518,13 @@ impl Portal {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.area
-            .update(cx, |area, cx| area.remove_panel(panel, window, cx));
+        let id = Self::panel_id(&panel);
+        if self.floats.discard(id, cx) {
+            return;
+        }
+        self.area.update(cx, |area, cx| {
+            area.remove_panel(panel, window, cx);
+        });
     }
 
     /// 显示这块面板：它所在的那个页签组换成它当当前页。
@@ -525,6 +562,53 @@ impl Portal {
             }),
             PortalTarget::Region { .. } => None,
         }
+    }
+}
+
+/// 浮出、收回。
+impl Portal {
+    /// 让一块面板浮出去：它离开排布，画在自己的悬浮窗口里，窗口开在 `window` 旁边，多大由面板的
+    /// `floating_window` 定。已经浮着就把它那扇窗口提到前面。面板不在这块区域里返回 `false`。
+    ///
+    /// 不看 `PortalPanel::floatable` 和 `PortalOptions::floating`：那两个管的是页签行上给不给浮。
+    /// 面板被告知 `on_removed`，回来时再 `on_added_to`。
+    pub fn float_panel<P: PortalPanel>(
+        &self,
+        panel: &Entity<P>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        self.floats.float(
+            Self::panel_id(panel),
+            Rc::clone(&self.skin.shared),
+            window,
+            cx,
+        )
+    }
+
+    /// 把浮着的面板收回来：窗口关掉，回到原来那一组的原来那一页；那一组已经没了，并进那条区域的
+    /// 第一个页签组。它没浮着返回 `false`。
+    pub fn dock_panel<P: PortalPanel>(
+        &self,
+        panel: &Entity<P>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        self.floats.dock(Self::panel_id(panel), window, cx)
+    }
+
+    /// 面板浮着，或者正要浮出去。悬浮窗口没经标题栏就没了的，问到的时候它已经回去了。
+    pub fn is_floating<P: PortalPanel>(&self, panel: &Entity<P>, cx: &mut App) -> bool {
+        self.floats.is_floating(Self::panel_id(panel), cx)
+    }
+
+    /// 浮着的面板那扇窗口；没浮着返回空。
+    pub fn floating_window<P: PortalPanel>(
+        &self,
+        panel: &Entity<P>,
+        cx: &mut App,
+    ) -> Option<AnyWindowHandle> {
+        self.floats.window(Self::panel_id(panel), cx)
     }
 }
 
@@ -673,8 +757,12 @@ impl Portal {
 /// 存取。
 impl Portal {
     /// 把现在的排布写出来。每次改动之后想存盘，配合 `on_layout_changed`。
+    ///
+    /// 浮着的面板写在它原来的页签组里：下次 `load` 它们排在原处，不浮着。
     pub fn dump(&self, cx: &App) -> DockAreaState {
-        self.area.read(cx).dump(cx)
+        let mut state = self.area.read(cx).dump(cx);
+        self.floats.dump(&mut state, cx);
+        state
     }
 
     /// 按写出来的排布把面板重建出来，面板靠 `register_panel` 登记的构造函数建。
@@ -688,6 +776,8 @@ impl Portal {
         cx: &mut App,
     ) -> Result<(), String> {
         self.keys.borrow_mut().clear();
+        // 浮着的面板存盘时写在原处，装进来的是排布里的它；开着的窗口关掉。
+        self.floats.release(None, cx);
         self.area
             .update(cx, |area, cx| area.load(state, window, cx))
             .map_err(|err| format!("{err:#}"))

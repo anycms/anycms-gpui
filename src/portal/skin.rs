@@ -28,23 +28,20 @@ use crate::palette::Palette;
 use crate::tabset::{self, TabContent, TabStrip, style::TabPlacement};
 
 use super::{
-    DockArea, PORTAL_CONTROL, PortalIcons, PortalOptions,
+    DockArea, PORTAL_CONTROL, PortalIcons, PortalOptions, REGIONS,
+    floating::Floats,
     panel::{MissingPanel, PortalPanelHandle},
 };
-
-/// 找东西时按这个顺序过一遍每条区域。
-const REGIONS: [DockPlacement; 4] = [
-    DockPlacement::Center,
-    DockPlacement::Left,
-    DockPlacement::Right,
-    DockPlacement::Bottom,
-];
 
 /// 拖动中的面板预览多宽。
 const PREVIEW_WIDTH: Pixels = px(96.0);
 
+/// 鼠标离窗口这么远，拖着的页签才浮出去；擦着窗口边过不算。
+const FLOAT_OUT_DISTANCE: Pixels = px(16.0);
+
 pub(crate) struct PortalSkin {
     pub(crate) shared: Rc<Shared>,
+    pub(crate) floats: Rc<Floats>,
 }
 
 /// 区域的皮和每个页签组的皮共用的一份。
@@ -55,17 +52,21 @@ pub(crate) struct Shared {
     settings: RefCell<PortalOptions>,
     /// 正在拖哪条停靠区的边。
     resizing_dock: Cell<Option<DockPlacement>>,
+    /// 正拖着哪块能浮出去的面板：鼠标出了窗口就把它浮出去。
+    dragging: Cell<Option<PanelId>>,
 }
 
 impl PortalSkin {
-    pub(crate) fn new(palette: Palette) -> Self {
+    pub(crate) fn new(palette: Palette, floats: Rc<Floats>) -> Self {
         Self {
             shared: Rc::new(Shared {
                 area: RefCell::new(None),
                 colors: RefCell::new(palette),
                 settings: RefCell::new(PortalOptions::default()),
                 resizing_dock: Cell::new(None),
+                dragging: Cell::new(None),
             }),
+            floats,
         }
     }
 
@@ -91,11 +92,11 @@ impl PortalSkin {
 }
 
 impl Shared {
-    fn palette(&self) -> Palette {
+    pub(super) fn palette(&self) -> Palette {
         *self.colors.borrow()
     }
 
-    fn settings(&self) -> PortalOptions {
+    pub(super) fn settings(&self) -> PortalOptions {
         self.settings.borrow().clone()
     }
 
@@ -123,7 +124,7 @@ impl Shared {
             .then_some((placement, area.is_dock_open(placement)))
     }
 
-    fn area(&self) -> Option<gpui_kit::Entity<DockArea>> {
+    pub(super) fn area(&self) -> Option<gpui_kit::Entity<DockArea>> {
         self.area.borrow().as_ref().and_then(|area| area.upgrade())
     }
 
@@ -158,6 +159,11 @@ pub(super) fn dock_id(placement: DockPlacement) -> ElementId {
     ("portal-dock", placement as u64).into()
 }
 
+/// 页签行尾浮出按钮的元素 id：一块面板一个。
+pub(super) fn float_id(panel: PanelId) -> ElementId {
+    ("portal-float", panel.as_u64()).into()
+}
+
 /// 一个容器里最靠前（最左、最上）的页签组。
 fn left_top_group(node: &PaneNode) -> Option<NodeId> {
     match node.kind() {
@@ -179,11 +185,20 @@ fn right_top_group(node: &PaneNode) -> Option<NodeId> {
 }
 
 /// 一块面板的标题：经 [`PortalPanelHandle`] 放进来的画它的标题，其余的画名字。
-fn title_of(panel: &Arc<dyn PanelView>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(super) fn title_of(
+    panel: &Arc<dyn PanelView>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     match PortalPanelHandle::of(panel) {
         Some(handle) => handle.title(window, cx),
         None => SharedString::from(panel.panel_name(cx)).into_any_element(),
     }
+}
+
+/// 这块面板现在能不能浮出去：选项开着、区域没锁没放大、面板自己肯。
+fn can_float(panel: &Arc<dyn PanelView>, floating: bool, cx: &App) -> bool {
+    floating && PortalPanelHandle::of(panel).is_some_and(|handle| handle.floatable(cx))
 }
 
 /// 拖动面板时跟着鼠标走的那一小块：面板的标题，和页签一样高。
@@ -257,7 +272,7 @@ fn pill(axis: Axis, color: Rgba) -> impl IntoElement {
 /// 页签行上的小图标按钮：关闭、放大、收起 / 展开停靠区。
 ///
 /// 图标的颜色要写死在 svg 上：画的时候它拿不到外层文字的颜色。
-fn icon_button(
+pub(super) fn icon_button(
     id: impl Into<ElementId>,
     icon: SharedString,
     p: Palette,
@@ -306,9 +321,42 @@ fn dock_toggle(
     })
 }
 
+/// 内容框，按页签行样式的 `frame` 画：底色、边线、圆角；和页签行连成一体的，挨着的那条边不描线。
+/// 边线画成描在里头的阴影，不占地方，面板的大小不随样式变。
+pub(super) fn content_frame(shared: &Shared) -> Stateful<Div> {
+    let frame = shared.settings().tab_style.frame(shared.palette());
+    // 横着排的页签行在上头，连成一体时不描顶边。
+    let line = |offset: Point<Pixels>| BoxShadow {
+        color: frame.border.unwrap_or_default().into(),
+        offset,
+        blur_radius: px(0.0),
+        spread_radius: px(0.0),
+        inset: true,
+    };
+    div()
+        .id("portal-group-content")
+        .relative()
+        .bg(frame.bg)
+        .when(frame.border.is_some(), |this| {
+            this.shadow(vec![
+                line(point(px(1.0), px(0.0))),
+                line(point(px(-1.0), px(0.0))),
+                line(point(px(0.0), px(-1.0))),
+            ])
+            .when(!frame.joined, |this| {
+                this.shadow(vec![line(point(px(0.0), px(1.0)))])
+            })
+        })
+        .map(|this| match frame.joined {
+            true => this.rounded_b(frame.radius),
+            false => this.rounded(frame.radius),
+        })
+}
+
 /// 一个页签组的皮。每个组建一份。
 struct GroupSkin {
     shared: Rc<Shared>,
+    floats: Rc<Floats>,
 }
 
 impl GroupSkin {
@@ -354,6 +402,13 @@ impl GroupSkin {
             .clone()
             .filter(|(placement, ..)| !matches!(placement, DockPlacement::Right));
         let trailing = dock.filter(|(placement, ..)| matches!(placement, DockPlacement::Right));
+        let floats = Rc::clone(&self.floats);
+        // 锁上、放大着的时候不能拖面板，也就不能浮出去。
+        let floating = options.floating
+            && !self.shared.area().is_some_and(|area| {
+                let area = area.read(cx);
+                area.is_locked() || area.is_zoomed()
+            });
 
         // 收起的组哪一页都不算当前页。
         let selected = (!collapsed)
@@ -438,8 +493,13 @@ impl GroupSkin {
                             tab.on_drag(drag, {
                                 let panel = Arc::clone(&panel);
                                 let palette = p;
+                                let shared = Rc::clone(&self.shared);
+                                let track = can_float(&panel, floating, cx);
                                 move |drag, offset, _, cx| {
                                     cx.stop_propagation();
+                                    if track {
+                                        shared.dragging.set(Some(id));
+                                    }
                                     drag.set_drag_offset(offset);
                                     drag.set_preview_size(size(PREVIEW_WIDTH, height));
                                     cx.new(|_| DragPreview {
@@ -474,7 +534,11 @@ impl GroupSkin {
             .flex_row()
             .items_center()
             .gap(px(tabset::BAR_GAP))
-            .refine_style(&bar.frame);
+            .refine_style(&bar.frame)
+            .child(TabDragTracker {
+                shared: Rc::clone(&self.shared),
+                floats: Rc::clone(&floats),
+            });
         // 页签行的样子：挨着内容那条边上的细线，垫在页签背后的色带和选中标记。
         bar_el = bar_el
             .when_some(bar.border, |bar, color| {
@@ -528,6 +592,22 @@ impl GroupSkin {
             for tool in tools {
                 tail = tail.child(tool);
             }
+            // 浮出按钮只在当前页上，同关闭按钮。
+            if let Some(id) = group
+                .active_panel()
+                .filter(|panel| can_float(panel, floating, cx))
+                .map(|panel| panel.panel_id(cx))
+            {
+                let (shared, floats) = (Rc::clone(&self.shared), Rc::clone(&floats));
+                tail = tail.child(icon_button(
+                    float_id(id),
+                    options.icons.float.clone(),
+                    p,
+                    move |window, cx| {
+                        floats.float(id, Rc::clone(&shared), window, cx);
+                    },
+                ));
+            }
             if options.zoom_buttons && (zoomed || zoomable) {
                 let icon = match zoomed {
                     true => options.icons.zoom_out.clone(),
@@ -556,37 +636,7 @@ impl TabGroupRenderer for GroupSkin {
     /// 内容框，按页签行样式的 `frame` 画：底色、边线、圆角；和页签行连成一体的，挨着的那条边不描线。
     /// 边线画成描在里头的阴影，不占地方，面板的大小不随样式变。
     fn content_frame(&self, _: &TabGroupContext, _: &mut Window, _: &mut App) -> Stateful<Div> {
-        let frame = self
-            .shared
-            .settings()
-            .tab_style
-            .frame(self.shared.palette());
-        // 横着排的页签行在上头，连成一体时不描顶边。
-        let line = |offset: Point<Pixels>| BoxShadow {
-            color: frame.border.unwrap_or_default().into(),
-            offset,
-            blur_radius: px(0.0),
-            spread_radius: px(0.0),
-            inset: true,
-        };
-        div()
-            .id("portal-group-content")
-            .relative()
-            .bg(frame.bg)
-            .when(frame.border.is_some(), |this| {
-                this.shadow(vec![
-                    line(point(px(1.0), px(0.0))),
-                    line(point(px(-1.0), px(0.0))),
-                    line(point(px(0.0), px(-1.0))),
-                ])
-                .when(!frame.joined, |this| {
-                    this.shadow(vec![line(point(px(0.0), px(1.0)))])
-                })
-            })
-            .map(|this| match frame.joined {
-                true => this.rounded_b(frame.radius),
-                false => this.rounded(frame.radius),
-            })
+        content_frame(&self.shared)
     }
 
     fn render_tab_bar(
@@ -725,7 +775,92 @@ impl DockAreaRenderer for PortalSkin {
     fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
         Rc::new(GroupSkin {
             shared: Rc::clone(&self.shared),
+            floats: Rc::clone(&self.floats),
         })
+    }
+}
+
+/// 拖着页签出了窗口：松手之前就浮出去，新窗口接手。同 [`DockResizeTracker`]，挂在窗口上听。
+struct TabDragTracker {
+    shared: Rc<Shared>,
+    floats: Rc<Floats>,
+}
+
+impl Element for TabDragTracker {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (window.request_layout(Style::default(), None, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        _: &mut App,
+    ) {
+        window.on_mouse_event({
+            let shared = Rc::clone(&self.shared);
+            let floats = Rc::clone(&self.floats);
+            move |event: &MouseMoveEvent, phase, window, cx| {
+                if !phase.bubble() {
+                    return;
+                }
+                let Some(id) = shared.dragging.get() else {
+                    return;
+                };
+                let size = window.viewport_size();
+                let far = FLOAT_OUT_DISTANCE;
+                if event.position.x > -far
+                    && event.position.y > -far
+                    && event.position.x < size.width + far
+                    && event.position.y < size.height + far
+                {
+                    return;
+                }
+                shared.dragging.set(None);
+                cx.stop_active_drag(window);
+                floats.float(id, Rc::clone(&shared), window, cx);
+            }
+        });
+        window.on_mouse_event({
+            let shared = Rc::clone(&self.shared);
+            move |_: &MouseUpEvent, phase, _, _| {
+                if phase.bubble() {
+                    shared.dragging.set(None);
+                }
+            }
+        });
     }
 }
 
