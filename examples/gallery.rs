@@ -12,21 +12,23 @@
 use std::{cell::RefCell, rc::Rc};
 
 use anycms_gpui::{
-    DockPlacement, FIELD_GAP, FloatablePanel, FloatingContent, FloatingEvent, FloatingWindow,
-    Palette, Portal, PortalDock, PortalLayout, PortalPanel, PortalTarget, PropertySections,
+    BarAnchor, BarStyle, DockPlacement, FIELD_GAP, FloatablePanel, FloatingContent, FloatingEvent,
+    FloatingWindow, FrameStyle, Palette, Portal, PortalDock, PortalLayout, PortalPanel,
+    PortalTarget, PropertySections, TabItem, TabLook, TabPlacement, TabSet, TabStyle, TabVariant,
     color_field, color_wheel, field_row, format_hex_color, number_field, property_pair,
     property_panel, property_row, property_section, property_section_body, property_segments,
     property_span, property_toggle, secret_field, segmented, select_field, slider_field,
     text_field, toggle_field,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::base::Placement;
 use gpui_kit::base::dock::{Panel, PanelEvent};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, Rgba,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TitlebarOptions,
-    Window, WindowBounds, WindowOptions, div, point, px, rgb, size,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, px, rgb, size,
 };
 
 /// 深色的一套。
@@ -176,6 +178,7 @@ enum Kind {
     Props,
     Floating,
     Portal,
+    Tabset,
     Log,
     /// 用代码临时加进来的一块面板。
     Note(u32),
@@ -190,6 +193,7 @@ impl Kind {
             Kind::Props => "props",
             Kind::Floating => "floating",
             Kind::Portal => "portal",
+            Kind::Tabset => "tabset",
             Kind::Log => "log",
             Kind::Note(_) => "note",
         }
@@ -203,6 +207,7 @@ impl Kind {
             Kind::Props => "属性面板".into(),
             Kind::Floating => "可浮出的面板".into(),
             Kind::Portal => "portal".into(),
+            Kind::Tabset => "页签组".into(),
             Kind::Log => "日志".into(),
             Kind::Note(n) => format!("新面板 {n}"),
         }
@@ -269,6 +274,94 @@ fn toggle_section(
     }
 }
 
+/// 页签组那一页上摆着的页签：几块样式共用同一份，关一页、加一页每一块都跟着变。
+#[derive(Clone)]
+struct DemoTab {
+    label: SharedString,
+    icon: Option<SharedString>,
+    badge: Option<SharedString>,
+    disabled: bool,
+}
+
+fn demo_tabs() -> Vec<DemoTab> {
+    let tab = |label: &str| DemoTab {
+        label: label.into(),
+        icon: None,
+        badge: None,
+        disabled: false,
+    };
+    vec![
+        DemoTab {
+            icon: Some(IconName::Folder.path()),
+            ..tab("概览")
+        },
+        tab("属性"),
+        DemoTab {
+            icon: Some(IconName::Bell.path()),
+            badge: Some("3".into()),
+            ..tab("通知")
+        },
+        DemoTab {
+            disabled: true,
+            ..tab("不可点")
+        },
+    ]
+}
+
+/// 页签组那一页上摆几种样式。
+const TAB_BLOCKS: usize = 9;
+
+/// 自己写的样式，示范怎么实现 `TabStyle`：方角，当前页左边一道主题色的竖线。
+struct Marker;
+
+impl TabStyle for Marker {
+    fn bar(&self, p: Palette) -> BarStyle {
+        BarStyle {
+            height: px(36.0),
+            width: px(160.0),
+            gap: px(2.0),
+            border: Some(p.border),
+            anchor: BarAnchor::Center,
+            frame: StyleRefinement::default(),
+        }
+    }
+
+    fn tab(&self, p: Palette, _: TabPlacement) -> TabLook {
+        TabLook {
+            base: StyleRefinement::default()
+                .h(px(28.0))
+                .pl(px(12.0))
+                .pr(px(10.0))
+                .rounded(p.r_sm)
+                .border_l_2()
+                .border_color(rgb(0x00000000))
+                .text_sm()
+                .text_color(p.text_muted),
+            hover: StyleRefinement::default()
+                .bg(p.button_hover_bg)
+                .text_color(p.text_primary),
+            selected: StyleRefinement::default()
+                .bg(Palette::tint(p.accent_bg, 0.10))
+                .border_color(p.accent_bg)
+                .text_color(p.text_primary),
+            disabled: StyleRefinement::default().text_color(p.text_faint),
+        }
+    }
+
+    fn indicator(&self, _: Palette) -> Option<anycms_gpui::Indicator> {
+        None
+    }
+
+    fn frame(&self, p: Palette) -> FrameStyle {
+        FrameStyle {
+            bg: p.panel_bg,
+            border: Some(p.border),
+            joined: false,
+            radius: p.r_sm,
+        }
+    }
+}
+
 /// portal 里的一块面板。哪种面板由 `kind` 决定。
 struct Page {
     kind: Kind,
@@ -277,6 +370,11 @@ struct Page {
     form: Form,
     sections: PropertySections,
     floating: FloatablePanel,
+    tabs: Vec<DemoTab>,
+    /// 每一块样式各自选中的是第几页。
+    picked: [usize; TAB_BLOCKS],
+    /// 加过几页，给新页签起名用。
+    added: u32,
 }
 
 impl Page {
@@ -296,7 +394,39 @@ impl Page {
             },
             sections: PropertySections::collapsed(["color"]),
             floating: FloatablePanel::default(),
+            tabs: demo_tabs(),
+            picked: [0; TAB_BLOCKS],
+            added: 0,
         }
+    }
+
+    /// 关掉一页：各块样式选中的页跟着挪到前一期。
+    fn close_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix >= self.tabs.len() {
+            return;
+        }
+        self.tabs.remove(ix);
+        for picked in &mut self.picked {
+            *picked = match *picked {
+                at if at == ix => at.saturating_sub(1),
+                at if at > ix => at - 1,
+                at => at,
+            };
+        }
+        cx.notify();
+    }
+
+    /// 加一页并选上它。
+    fn add_tab(&mut self, block: usize, cx: &mut Context<Self>) {
+        self.added += 1;
+        self.tabs.push(DemoTab {
+            label: format!("新页 {}", self.added).into(),
+            icon: Some(IconName::FileText.path()),
+            badge: None,
+            disabled: false,
+        });
+        self.picked[block] = self.tabs.len() - 1;
+        cx.notify();
     }
 }
 
@@ -334,6 +464,7 @@ impl Render for Page {
             Kind::Props => self.props(cx),
             Kind::Floating => self.floating_page(cx),
             Kind::Portal => self.portal_page(cx),
+            Kind::Tabset => self.tabset_page(cx),
             Kind::Log => div()
                 .size_full()
                 .child(self.shared.log.clone())
@@ -1098,6 +1229,226 @@ impl Page {
         );
     }
 
+    /// 页签组：几种内置的样式和自己写的一块，摆在一起比；底下是页签行在内容框四周的摆法。
+    fn tabset_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.shared.palette();
+        let label = |name: &'static str, note: &'static str| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_baseline()
+                .gap(px(8.0))
+                .text_sm()
+                .text_color(p.text_primary)
+                .child(name)
+                .child(div().text_color(p.text_muted).child(note))
+        };
+        // 当前页用的是面板底色，后面垫一块更深的底才看得出它压在色带上面。
+        let stage = |set: TabSet| {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .p(px(8.0))
+                .bg(p.app_bg)
+                .rounded(p.r_md)
+                .child(set)
+        };
+        let block = |name: &'static str, note: &'static str, height: f32, set: AnyElement| {
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(label(name, note))
+                .child(div().flex().flex_col().h(px(height)).child(set))
+        };
+        let side = |width: f32, name: &'static str, note: &'static str, set: AnyElement| {
+            div()
+                .w(px(width))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(label(name, note))
+                .child(div().flex().flex_col().h(px(160.0)).child(set))
+        };
+
+        let view = cx.entity();
+        let shared = Rc::clone(&self.shared);
+        let marker = self
+            .tabset(cx, 5, "tabset-marker", Marker, TabPlacement::Top)
+            .even()
+            .leading(button(p, "tabset-add", "＋", true, {
+                let view = view.clone();
+                move |_, _, cx| view.update(cx, |this, cx| this.add_tab(5, cx))
+            }))
+            .trailing(button(p, "tabset-more", "···", true, {
+                let shared = Rc::clone(&shared);
+                move |_, _, cx| shared.note("点了页签行尾的按钮", cx)
+            }));
+
+        sheet(p, "tabset-scroll")
+            .child(heading(p, "页签组"))
+            .child(para(
+                p,
+                "选中的页记在页面自己这里，构件只报出点击和关闭；样子交给 TabStyle。".into(),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .gap(px(20.0))
+                            .child(block(
+                                "TabVariant::Underline",
+                                "当前页底下一条会滑动的线",
+                                86.0,
+                                self.tabset(cx, 0, "tabset-underline", TabVariant::Underline, TabPlacement::Top).into_any_element(),
+                            ))
+                            .child(block(
+                                "TabVariant::Raised",
+                                "当前页压在上层，底部内凹的弧盖住邻页",
+                                96.0,
+                                stage(self.tabset(cx, 4, "tabset-raised", TabVariant::Raised, TabPlacement::Top)).into_any_element(),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .gap(px(20.0))
+                            .child(block(
+                                "TabVariant::Pill",
+                                "当前页是一枚会滑动的药丸",
+                                86.0,
+                                self.tabset(cx, 1, "tabset-pill", TabVariant::Pill, TabPlacement::Top).into_any_element(),
+                            ))
+                            .child(block(
+                                "TabVariant::Tint",
+                                "当前页是着了主题色的色块",
+                                86.0,
+                                self.tabset(cx, 2, "tabset-tint", TabVariant::Tint, TabPlacement::Top).into_any_element(),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .gap(px(20.0))
+                            .child(block(
+                                "TabVariant::Card",
+                                "当前页和内容框连成一体",
+                                86.0,
+                                self.tabset(cx, 3, "tabset-card", TabVariant::Card, TabPlacement::Top).into_any_element(),
+                            ))
+                            .child(block(
+                                "自己写的样式",
+                                "实现 TabStyle 就行：方角、当前页左边一道竖线",
+                                86.0,
+                                marker.into_any_element(),
+                            )),
+                    ),
+            )
+            .child(para(
+                p,
+                "页签行可以放在内容框的四周（placement）；在下、在右是在上、在左的镜像：".into(),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(12.0))
+                    .child(side(
+                        300.0,
+                        "在左",
+                        "TabPlacement::Left",
+                        stage(self.tabset(cx, 6, "tabset-left", TabVariant::Raised, TabPlacement::Left)).into_any_element(),
+                    ))
+                    .child(side(
+                        300.0,
+                        "在下",
+                        "TabPlacement::Bottom",
+                        self.tabset(cx, 7, "tabset-bottom", TabVariant::Card, TabPlacement::Bottom).into_any_element(),
+                    ))
+                    .child(side(
+                        300.0,
+                        "在右",
+                        "TabPlacement::Right",
+                        self.tabset(cx, 8, "tabset-right", TabVariant::Tint, TabPlacement::Right).into_any_element(),
+                    )),
+            )
+            .child(para(
+                p,
+                "· 点页签切换，选中标记会滑过去；点 × 或者按鼠标中键关掉一页，每一块都跟着少一页。\n· 页签多了顺着滚动，换了页自动滚进视野；Tab 进页签行，箭头键移动，回车选中。".into(),
+            ))
+            .into_any_element()
+    }
+
+    /// 页签组那一页上的一块：和别的块共用同一份页签，各自记着选中的是第几页。
+    fn tabset<S: TabStyle + 'static>(
+        &self,
+        cx: &mut Context<Self>,
+        block: usize,
+        id: &'static str,
+        style: S,
+        placement: TabPlacement,
+    ) -> TabSet {
+        let p = self.shared.palette();
+        let view = cx.entity();
+        let on_change = move |ix: usize, _: &mut gpui_kit::Window, cx: &mut App| {
+            view.update(cx, |this, cx| {
+                this.picked[block] = ix;
+                cx.notify();
+            })
+        };
+        let view = cx.entity();
+        let on_close = move |ix: usize, _: &mut gpui_kit::Window, cx: &mut App| {
+            view.update(cx, |this, cx| this.close_tab(ix, cx))
+        };
+        let items = self
+            .tabs
+            .iter()
+            .cloned()
+            .map(|tab| {
+                let mut item = TabItem::new(tab.label).closable();
+                if let Some(icon) = tab.icon {
+                    item = item.icon(icon);
+                }
+                if let Some(badge) = tab.badge {
+                    item = item.badge(badge);
+                }
+                if tab.disabled {
+                    item = item.disabled();
+                }
+                item
+            })
+            .collect();
+        TabSet::new(p, id, items)
+            .selected(self.picked[block])
+            .style(style)
+            .placement(placement)
+            .fill()
+            .on_change(on_change)
+            .on_close(on_close)
+            .content(move |ix, _, _| {
+                div()
+                    .size_full()
+                    .p(px(12.0))
+                    .text_sm()
+                    .text_color(p.text_muted)
+                    .child(format!("第 {ix} 页"))
+                    .into_any_element()
+            })
+    }
+
     /// portal 自己：讲讲怎么用，再给几个按钮用代码改排布。
     fn portal_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.shared.palette();
@@ -1193,7 +1544,7 @@ fn describe(portal: &Portal, cx: &App) -> String {
     )
 }
 
-/// 默认排布：左边导航，中间五种组件各一页，底下一条收着的日志。
+/// 默认排布：左边导航，中间每种组件各一页，底下一条收着的日志。
 fn install(shared: &Shared, window: &mut Window, cx: &mut App) {
     let (Some(nav), Some(log_page)) = (
         shared.nav.borrow().clone(),
@@ -1311,6 +1662,7 @@ impl Gallery {
             Kind::Props,
             Kind::Floating,
             Kind::Portal,
+            Kind::Tabset,
         ];
         *shared.pages.borrow_mut() = kinds
             .iter()

@@ -7,6 +7,7 @@
 - **props**: the inspector layout — a scrolling column of collapsible sections whose rows share one label grid, plus the open/closed state.
 - **floating**: a panel that can float out into its own window and dock back.
 - **portal**: a freely divisible area — tab groups and splits nested any way you like, dragged, resized and persisted.
+- **tabset**: a tab bar with a content frame — five built-in looks, tabs on any of the four sides, or your own look through `TabStyle`.
 
 Run `cargo run --example gallery` to see every component in one window (add a page name such as `fields` to open on that page, `light` for the light theme, `split` for a layout with every dock open).
 
@@ -32,6 +33,7 @@ anycms-gpui 是给 GPUI 桌面应用用的通用界面组件，只依赖 `gpui-k
 | [`props`](src/props/mod.rs) | 属性面板：滚动列、可折叠分节、成格的行、分节开合状态 |
 | [`floating`](src/floating/mod.rs) | 可浮出的面板：`FloatablePanel`、窗口规格 `FloatingWindow`、摆放 `place_floating` |
 | [`portal`](src/portal/mod.rs) | 可以自由划分的区域：`Portal`、排布 `PortalLayout`、落点 `PortalTarget`、停靠区 `PortalDock`、面板约定 `PortalPanel` |
+| [`tabset`](src/tabset/mod.rs) | 页签组：`TabSet`、页 `TabItem`、样式约定 `TabStyle`、内置样式 `TabVariant`、摆法 `TabPlacement` |
 
 ## 调色板
 
@@ -146,6 +148,75 @@ impl Render for Inspector {
 
 ![可浮出的面板](docs/screenshots/floating.png)
 
+## 页签组
+
+`TabSet` 是一行页签加一块内容框。选中的是哪一页存在应用自己的视图里，构件只报出点击（`on_change`）和关闭（`on_close`：点了关闭按钮，或者在这一页上按了鼠标中键），页签本身由应用增删。样子全部交给 `TabStyle`，颜色都取自 `Palette`。
+
+```rust
+TabSet::new(
+    palette,
+    "settings",
+    vec![
+        TabItem::new("通用"),
+        TabItem::new("外观").badge("新"),
+        TabItem::new("快捷键").icon(icons.settings.clone()).closable(),
+    ],
+)
+.selected(page)
+.style(TabVariant::Raised)
+.placement(TabPlacement::Left)
+.leading(add_button)
+.trailing(more_button)
+.on_change(|ix, _, cx| { /* 记下选中的页 */ })
+.on_close(|ix, _, cx| { /* 拿掉这一页 */ })
+.content(|ix, _, _| pages[ix].clone().into_any_element())
+```
+
+| 写法 | 意思 |
+| --- | --- |
+| `TabItem::new("标题")` | 一页。`.icon(svg 路径)` 标题前的图标，`.badge("3")` 徽标，`.disabled()` 灰掉，`.closable()` 带关闭按钮，`.prefix(element)`、`.suffix(element)` 在标题前后放自己的东西 |
+| `TabSet::new(palette, id, tabs)` | 页签组，`id` 在窗口里唯一 |
+| `.selected(ix)` | 当前页的序号；没有页或者超出了页数，当作哪一页都没选 |
+| `.style(..)` | 样式：内置的 `TabVariant`，或者自己实现的 `TabStyle` |
+| `.placement(..)` | 页签行放在内容框的哪一边：`Top`（默认）、`Bottom`、`Left`、`Right` |
+| `.even()` | 页签顺着排的方向平分整行；默认各占各的宽度 |
+| `.fill()` | 占满外层给的高度（外层要是弹性容器）；默认只有内容那么大 |
+| `.leading(element)`、`.trailing(element)` | 页签行两头放的东西：「新建」按钮、更多菜单 |
+| `.content(..)` | 内容框，按当前页的序号画；不给就只有页签行 |
+| `.close_icon(svg 路径)` | 关闭按钮的图标，默认取 gpui-kit 自带的那一套 |
+
+内置的样式（`TabVariant`）：
+
+| 样子 | 说明 |
+| --- | --- |
+| `Underline` | 平的一排字，当前页挨着内容的那条边上一条会滑动的主题色线（默认） |
+| `Pill` | 一条凹下去的轨道，当前页是一枚会在页签之间滑动的药丸 |
+| `Tint` | 一圈描边的轨道，当前页是着了主题色的色块 |
+| `Card` | 像文件夹的标签：当前页凸出来，和内容框连成一体 |
+| `Raised` | 每一页坐在一块圆角的底上，一样高；当前页的底是面板色，压在上层，贴着内容的那条边上两道内凹的弧弯出去盖住邻页的角，标题下一道短线，和内容框连成一体 |
+
+![页签组：五种内置样式、一块自己写的样式，和在左、在下、在右三种摆法](docs/screenshots/tabset.png)
+
+要自己写一套样子，实现 `TabStyle` 就行，几个函数各管一块：
+
+| 函数 | 管什么 |
+| --- | --- |
+| `bar` | 页签行：多厚（`height` 横排时的高、`width` 竖排时的宽）、页签间距、挨着内容那条边上的细线、底色和内边距 |
+| `tab` | 一个页签平时的样子（`base`），和悬停、当前页、不可点时叠上去的（`hover`、`selected`、`disabled`），都是 `StyleRefinement` |
+| `indicator` | 选中标记：`Tab`（和页签一样大，垫在背后）、`Edge`（贴着挨着内容的那条边，和页签一样长）、`Label`（当前页标题旁边、和标题一样长的短线，画在上层）；换了页它会滑过去 |
+| `frame` | 内容框：底色、边线、圆角，`joined` 是挨着页签行的那条边不描线 |
+| `band` | 页签背后的底；可以不给。`per_tab` 是每个没选中的页签各坐一块圆角的底，一块挨着一块；不给是连成一整条，当前页把它截成前后两段。`fillet` 给了的话当前页两头各一道内凹的弧，弯出去盖住邻页的角 |
+
+样子按两种朝向写：横着排的按「页签在上」写，竖着排的按「页签在左」写，拿到 `placement` 是为了各给各的尺寸。在下、在右的样子由构件把上下（或者左右）对调镜像出来，自写的样式一样受益。页面底色和 `panel_bg` 不同的时候，`Card`、`Raised` 的当前页才看得出它压在邻页上面。
+
+![页签组，浅色主题](docs/screenshots/tabset-light.png)
+
+其余的：
+
+- **放不下的时候**：页签先收缩，标题用省略号截断，收到最窄（88 像素）才顺着排的方向滚动；换了页，当前页自动滚进视野。鼠标滚轮只有上下，横着排的页签拿它左右滚。
+- **键盘**：`Tab` 进到页签行，箭头键顺着排的方向在页签间移动（跳过不可点的页），回车或空格选中；`Home` / `End` 跳到头尾。这些和无障碍语义取自 gpui-base 的 `Tab`、`Tabs`。
+- 页签的元素 id 是 `tabset-tab-序号`，关闭按钮是 `tabset-close-序号`，内容框是 `tabset-content`，无头测试里按这个找。
+
 ## 可以自由划分的区域
 
 `Portal` 是一块区域：面板装在页签组里，页签组和横排、竖排任意嵌套。拖页签到另一组的内容上并进去，拖到内容的四边就在那一侧新开一组，拖分割条调大小；左、右、下还可以各挂一条能收起的停靠区。布局、拖放、调大小、存取都在 gpui-kit 自带的 dock 引擎里，这里是一层按 `Palette` 上色的皮，加一套写排布、找落点的 API。
@@ -202,7 +273,7 @@ div().size_full().child(portal.view())
 
 ## 约定
 
-- 分节标题行上的折角箭头、页签行上的关闭 / 放大 / 停靠区图标取自 gpui-kit 的默认图标资产（`gpui_kit::assets::Assets`），应用的 `AssetSource` 要像平常一样带上它。
+- 分节标题行上的折角箭头、页签行上的关闭 / 放大 / 停靠区图标、页签组关闭按钮的图标取自 gpui-kit 的默认图标资产（`gpui_kit::assets::Assets`），应用的 `AssetSource` 要像平常一样带上它。
 - 无头测试用 gpui-kit 的 `test-support` 特性：`cargo test`。
 - 界面文字由应用给，构件自己的只有箭头。
 
