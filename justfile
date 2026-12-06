@@ -1,0 +1,30 @@
+# 默认：列出所有命令
+default:
+    @just --list
+
+# 运行 gallery 示例，参数原样传给程序：just gallery、just gallery light、just gallery fields
+gallery *args:
+    cargo run --example gallery -- {{args}}
+
+# 用 release 构建运行 gallery，参数同上
+gallery-release *args:
+    cargo run --release --example gallery -- {{args}}
+
+# 只检查能不能编过（含示例和测试）
+check:
+    cargo check --all-targets
+
+# 跑无头测试
+test:
+    cargo test
+
+# clippy，有警告就算失败
+clippy:
+    cargo clippy --all-targets -- -D warnings
+
+# 格式化代码
+fmt:
+    cargo fmt
+
+# 按顺序过一遍：格式、clippy、测试
+ci: fmt clippy test
