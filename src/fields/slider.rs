@@ -3,8 +3,11 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::{
+    Sizable as _, Size,
+    input::{Input, InputEvent, InputState},
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, ElementId, Entity, Focusable as _, InteractiveElement as _, IntoElement,
@@ -13,7 +16,7 @@ use gpui_kit::{
 };
 
 use super::number::{clamp_to_step, format_field_value, parse_field_value};
-use super::{FIELD_HEIGHT, FIELD_NUMBER_WIDTH, field_row};
+use super::{FIELD_NUMBER_WIDTH, field_row};
 use crate::palette::Palette;
 
 pub type SliderHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
@@ -30,6 +33,7 @@ pub struct SliderField {
     step: f32,
     suffix: Option<SharedString>,
     disabled: bool,
+    bare: bool,
     on_change: SliderHandler,
 }
 
@@ -56,6 +60,7 @@ pub fn slider_field(
         step,
         suffix,
         disabled: false,
+        bare: false,
         on_change: Rc::new(on_change),
     }
 }
@@ -64,6 +69,12 @@ impl SliderField {
     /// 置灰并不响应；数值照旧显示。
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// 只有滑杆和数值框，不带名称列：放进属性面板的行里（`PropertyRow`），名称由那一行写。
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
         self
     }
 }
@@ -159,9 +170,9 @@ impl RenderOnce for SliderField {
             )
             .child(
                 Input::new(&input)
+                    .with_size(Size::Small)
                     .w(px(FIELD_NUMBER_WIDTH))
                     .flex_shrink_0()
-                    .h(px(FIELD_HEIGHT))
                     .disabled(self.disabled),
             )
             .when_some(self.suffix.clone(), |d, suffix| {
@@ -172,14 +183,16 @@ impl RenderOnce for SliderField {
                         .child(suffix),
                 )
             });
+        let control = control.into_any_element();
         div()
             .id(self.id.clone())
             .test_support()
-            .child(field_row(
-                self.palette,
-                self.label.clone(),
-                control.into_any_element(),
-            ))
+            .when(self.bare, |this| this.flex_1().min_w(px(0.0)))
+            .child(if self.bare {
+                control
+            } else {
+                field_row(self.palette, self.label.clone(), control).into_any_element()
+            })
             .into_any_element()
     }
 }

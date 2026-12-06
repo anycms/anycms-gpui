@@ -3,15 +3,19 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{
+    Sizable as _, Size,
+    input::{Input, InputEvent, InputState},
+};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, CursorStyle, ElementId, Entity, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, Styled, Subscription, TestSupportExt as _,
-    Window, div, px,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
+    Point, Render, RenderOnce, Rgba, SharedString, StatefulInteractiveElement as _, Styled,
+    Subscription, TestSupportExt as _, Window, div, px,
 };
 
-use super::FIELD_HEIGHT;
+use super::{FIELD_HEIGHT, part};
 use crate::palette::Palette;
 
 pub type NumberHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
@@ -29,6 +33,8 @@ pub struct NumberField {
     suffix: Option<SharedString>,
     default: Option<f32>,
     wraps: bool,
+    bare: bool,
+    axis: Option<char>,
     on_change: NumberHandler,
 }
 
@@ -56,6 +62,8 @@ pub fn number_field(
         suffix,
         default: None,
         wraps: false,
+        bare: false,
+        axis: None,
         on_change: Rc::new(on_change),
     }
 }
@@ -71,6 +79,29 @@ impl NumberField {
     pub fn wraps(mut self) -> Self {
         self.wraps = true;
         self
+    }
+
+    /// 不画自己的框，名称还留着：放进 `property_group`，和别的框拼成一组。
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
+
+    /// 名称按坐标轴上色：X 红、Y 绿、Z 蓝、W 黄，取调色板里的语义色。
+    pub fn axis(mut self, axis: char) -> Self {
+        self.axis = Some(axis);
+        self
+    }
+}
+
+/// 坐标轴字母对应的颜色。
+pub fn axis_color(palette: Palette, axis: char) -> Option<Rgba> {
+    match axis {
+        'x' | 'X' => Some(palette.danger),
+        'y' | 'Y' => Some(palette.ok),
+        'z' | 'Z' => Some(palette.accent_bg),
+        'w' | 'W' => Some(palette.warn),
+        _ => None,
     }
 }
 
@@ -131,11 +162,23 @@ pub(super) fn format_field_value(value: f32, step: f32) -> String {
     }
 }
 
+/// 拖动改值时跟着指针走的东西：从哪个值开始、按下去时指针在哪。
 struct DragStart {
     /// 是哪个数值框开始的拖动：指针带着它经过别的数值框时，别人不该跟着改。
     owner: ElementId,
     value: f32,
+    /// 按下那一下的位置；拖动的距离从它量起，刚开始动的那几像素也算进去。
     origin: Rc<Cell<Option<Point<Pixels>>>>,
+}
+
+type DragMove = Rc<dyn Fn(&gpui_kit::DragMoveEvent<DragStart>, &mut Window, &mut App)>;
+
+/// 记下按下那一下的位置。
+fn remember_press(
+    origin: &Rc<Cell<Option<Point<Pixels>>>>,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    let origin = Rc::clone(origin);
+    move |event: &MouseDownEvent, _: &mut Window, _: &mut App| origin.set(Some(event.position))
 }
 
 struct DragGhost;
@@ -149,6 +192,10 @@ impl Render for DragGhost {
 struct NumberFieldState {
     input: Entity<InputState>,
     committed: Rc<Cell<f32>>,
+    /// 点了一下数值，输入框接管：盖在上面那层让开，失焦以后再回来。
+    editing: Rc<Cell<bool>>,
+    /// 按下那一下指针在哪。每帧都重新画，位置得记在帧外面，拖起来的那一帧才找得到。
+    press: Rc<Cell<Option<Point<Pixels>>>>,
     _subscription: Subscription,
 }
 
@@ -163,17 +210,33 @@ impl RenderOnce for NumberField {
                 InputState::new(window, cx).default_value(format_field_value(value, step))
             });
             let committed = Rc::new(Cell::new(value));
+            let editing = Rc::new(Cell::new(false));
+            let press = Rc::new(Cell::new(None));
             let on_commit = on_change.clone();
             let committed_for_blur = Rc::clone(&committed);
+            let editing_for_blur = Rc::clone(&editing);
             let subscription = cx.subscribe_in(
                 &input,
                 window,
                 move |_, input, event, window, cx| match event {
-                    InputEvent::Change | InputEvent::Focus => {}
-                    InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                    InputEvent::Change => {}
+                    // 不带框的数值框靠底色标出焦点，焦点变了要重画。
+                    InputEvent::Focus => window.refresh(),
+                    InputEvent::PressEnter { .. } => {
                         let text = input.read(cx).value();
-                        let parsed = parse_field_number(&text).map(resolve);
-                        match parsed {
+                        match parse_field_number(&text).map(resolve) {
+                            Some(next) => on_commit(next, window, cx),
+                            None => {
+                                let back = format_field_value(committed_for_blur.get(), step);
+                                input.update(cx, |input, cx| input.set_value(back, window, cx));
+                            }
+                        }
+                        window.refresh();
+                    }
+                    InputEvent::Blur => {
+                        editing_for_blur.set(false);
+                        let text = input.read(cx).value();
+                        match parse_field_number(&text).map(resolve) {
                             Some(next) => on_commit(next, window, cx),
                             None => {
                                 let back = format_field_value(committed_for_blur.get(), step);
@@ -187,10 +250,13 @@ impl RenderOnce for NumberField {
             NumberFieldState {
                 input,
                 committed,
+                editing,
+                press,
                 _subscription: subscription,
             }
         });
         let committed = Rc::clone(&state.read(cx).committed);
+        let editing = Rc::clone(&state.read(cx).editing);
         committed.set(value);
         let input = state.read(cx).input.clone();
         input.update(cx, |input, cx| {
@@ -214,9 +280,53 @@ impl RenderOnce for NumberField {
             })
         };
 
-        let label_key: SharedString = format!("{:?}-label", self.id.clone()).into();
+        // 左右拖：一格一步，Shift 一格十步。名称上和数值上都是这一套。
+        let on_drag_move: DragMove = {
+            let committed = Rc::clone(&committed);
+            let apply = Rc::clone(&apply);
+            let owner = self.id.clone();
+            Rc::new(move |event, window, cx| {
+                let drag = event.drag(cx);
+                // 同时只认自己开始的那一次拖动：指针带着它经过别的数值框，别人不跟着改。
+                if drag.owner != owner {
+                    return;
+                }
+                let Some(origin) = drag.origin.get() else {
+                    return;
+                };
+                let dx = f32::from(event.event.position.x - origin.x);
+                let scale = if event.event.modifiers.shift {
+                    10.0
+                } else {
+                    1.0
+                };
+                let next = drag.value + dx.round() * scale;
+                if (next - committed.get()).abs() > 1e-6 {
+                    apply(next, window, cx);
+                }
+            })
+        };
+        // 按下的位置名称和数值共用一份：从哪个上按下去就记在同一个地方。
+        let press = Rc::clone(&state.read(cx).press);
+        let reset: NumberHandler = {
+            let apply = Rc::clone(&apply);
+            Rc::new(move |default, window, cx| apply(default, window, cx))
+        };
+
+        let label_key = part(&self.id.clone(), "-label");
         // 单个字母 22 宽；两个字的标签（旋转、圆角）按字数放宽，不折行。
-        let label_width = (self.label.chars().count() as f32 * 14.0).max(22.0);
+        // 不带框时收紧：拼在一组里，名称只占字本身的宽度。
+        let label_width = if self.label.is_empty() {
+            0.0
+        } else if self.bare {
+            self.label
+                .chars()
+                .map(|c| if c.is_ascii() { 8.0 } else { 14.0 })
+                .sum::<f32>()
+                .max(10.0)
+        } else {
+            (self.label.chars().count() as f32 * 14.0).max(22.0)
+        };
         let label = div()
             .id(ElementId::Name(label_key))
             .test_support()
@@ -224,60 +334,45 @@ impl RenderOnce for NumberField {
             .w(px(label_width))
             .whitespace_nowrap()
             .text_sm()
-            .text_color(self.palette.text_muted)
+            .text_color(
+                self.axis
+                    .and_then(|axis| axis_color(self.palette, axis))
+                    .unwrap_or(self.palette.text_muted),
+            )
             .cursor(CursorStyle::ResizeLeftRight)
+            .on_mouse_down(MouseButton::Left, remember_press(&press))
             .on_drag(
                 DragStart {
                     owner: self.id.clone(),
                     value,
-                    origin: Rc::new(Cell::new(None)),
+                    origin: Rc::clone(&press),
                 },
                 |_, _, _, cx| cx.new(|_| DragGhost),
             )
             .on_click({
-                let apply = Rc::clone(&apply);
+                let reset = Rc::clone(&reset);
                 let default = self.default;
                 move |event, window, cx| {
                     if let Some(default) = default
                         && event.click_count() == 2
                     {
                         cx.stop_propagation();
-                        apply(default, window, cx);
+                        reset(default, window, cx);
                     }
                 }
             })
             .on_drag_move({
-                let committed = Rc::clone(&committed);
-                let apply = Rc::clone(&apply);
-                let owner = self.id.clone();
-                move |event: &gpui_kit::DragMoveEvent<DragStart>, window, cx| {
-                    let drag = event.drag(cx);
-                    // 所有数值框的标签是同一种拖动：只认自己开始的那一次。
-                    if drag.owner != owner {
-                        return;
-                    }
-                    let position = event.event.position;
-                    let origin = drag.origin.get().unwrap_or_else(|| {
-                        drag.origin.set(Some(position));
-                        position
-                    });
-                    let dx = f32::from(event.event.position.x - origin.x);
-                    let scale = if event.event.modifiers.shift {
-                        10.0
-                    } else {
-                        1.0
-                    };
-                    let next = drag.value + dx.round() * scale;
-                    if (next - committed.get()).abs() > 1e-6 {
-                        apply(next, window, cx);
-                    }
-                }
+                let on_drag_move = Rc::clone(&on_drag_move);
+                move |event, window, cx| on_drag_move(event, window, cx)
             })
             .child(self.label.clone());
 
+        // 高度只认尺寸档：gpui-kit 的输入框不吃 `.h()`，默认档 32，比一行还高。
+        let input_key = part(&self.id.clone(), "-input");
         let mut input_element = Input::new(&input)
-            .h(px(FIELD_HEIGHT))
-            .appearance(true)
+            .id(ElementId::Name(input_key))
+            .with_size(Size::Small)
+            .appearance(!self.bare)
             .text_right();
         if let Some(suffix) = self.suffix.clone() {
             input_element = input_element.suffix(
@@ -287,11 +382,67 @@ impl RenderOnce for NumberField {
                     .child(suffix),
             );
         }
+        if self.bare {
+            input_element = input_element.px(px(4.0));
+        }
+        let focused = input.focus_handle(cx).is_focused(window);
+
+        // 数值上盖一层：不在输入的时候指针左右拖就改值，光标是双向箭头；
+        // 点一下才交给输入框（全选，直接打字就替掉），双击回到默认值。
+        let scrub = div()
+            .id(ElementId::Name(part(&self.id.clone(), "-scrub")))
+            .test_support()
+            // 挡住底下的输入框：不然一按下去它就抢到焦点，这层也就让开了。
+            .occlude()
+            .absolute()
+            .inset_0()
+            .cursor(CursorStyle::ResizeLeftRight)
+            .on_mouse_down(MouseButton::Left, remember_press(&press))
+            .on_drag(
+                DragStart {
+                    owner: self.id.clone(),
+                    value,
+                    origin: Rc::clone(&press),
+                },
+                |_, _, _, cx| cx.new(|_| DragGhost),
+            )
+            .on_click({
+                let reset = Rc::clone(&reset);
+                let input = input.clone();
+                let editing = Rc::clone(&editing);
+                let default = self.default;
+                move |event, window, cx| {
+                    if let Some(default) = default
+                        && event.click_count() == 2
+                    {
+                        cx.stop_propagation();
+                        reset(default, window, cx);
+                        return;
+                    }
+                    editing.set(true);
+                    input.update(cx, |input, cx| {
+                        input.focus(window, cx);
+                        input.select_all(window, cx);
+                    });
+                }
+            })
+            .on_drag_move({
+                let on_drag_move = Rc::clone(&on_drag_move);
+                move |event, window, cx| on_drag_move(event, window, cx)
+            });
 
         div()
             .id(self.id.clone())
             .test_support()
             .h(px(FIELD_HEIGHT))
+            .when(self.bare, |field| {
+                field
+                    .pl(px(6.0))
+                    .rounded(self.palette.r_sm)
+                    .when(focused, |field| {
+                        field.bg(Palette::tint(self.palette.accent_bg, 0.14))
+                    })
+            })
             .flex()
             .flex_row()
             .items_center()
@@ -316,7 +467,17 @@ impl RenderOnce for NumberField {
                     apply(committed.get() + direction * step * scale, window, cx);
                 }
             })
-            .child(label)
-            .child(input_element.flex_1().min_w(px(0.0)))
+            // 名称是空的就什么都不占：行已经写了名称。
+            .when(!self.label.is_empty(), |field| field.child(label))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_row()
+                    .child(input_element.flex_1().min_w(px(0.0)))
+                    .when(!focused && !editing.get(), |slot| slot.child(scrub)),
+            )
     }
 }

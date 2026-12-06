@@ -5,6 +5,7 @@
 //! ```
 //!
 //! 整扇窗口就是一块 portal：左边是导航，中间每种组件一页，底下是一条可以收起的日志。
+//! 「属性面板」那一页左边是一块能点的面板、能换四套样式，右边四块小的并排对比。
 //! 想一打开就停在某一页，把页名跟在后面：`cargo run --example gallery -- fields`；
 //! 跟 `light` 用浅色主题，跟 `split` 用一份示范排布打开（中间左右分栏，右边和底下各一条停靠区）。
 //! 页签能拖走、拖到别处分割，分割条能拖；「portal」那一页上还有几个按钮，演示怎么用代码改排布。
@@ -13,12 +14,14 @@ use std::{cell::RefCell, rc::Rc};
 
 use anycms_gpui::{
     DockPlacement, FIELD_GAP, FloatablePanel, FloatingContent, FloatingEvent, FloatingWindow,
-    Palette, Portal, PortalDock, PortalLayout, PortalPanel, PortalTarget, PropertySections,
-    color_field, color_wheel, field_row, format_hex_color, number_field, property_pair,
-    property_panel, property_row, property_section, property_section_body, property_segments,
-    property_span, property_toggle, secret_field, segmented, select_field, slider_field,
-    text_field, toggle_field,
+    Palette, Portal, PortalDock, PortalLayout, PortalPanel, PortalTarget, PropertyEmpty,
+    PropertyFilter, PropertyHeader, PropertyPanel, PropertySearch, PropertySections, PropertyStyle,
+    angle_field, apply_kit_theme, color_field, color_wheel, field_row, format_hex_color,
+    icon_choice, number_field, property_check, property_group, property_pair, property_panel,
+    property_row, property_switch, secret_field, segmented, select_field, slider_field, text_field,
+    toggle_field,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::base::Placement;
 use gpui_kit::base::dock::{Panel, PanelEvent};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -225,6 +228,48 @@ enum Mode {
     Restore,
 }
 
+/// 属性面板的四套样式。
+#[derive(Clone, Copy, PartialEq, Default)]
+enum Look {
+    #[default]
+    Inspector,
+    Designer,
+    Settings,
+    Form,
+}
+
+impl Look {
+    const ALL: [Look; 4] = [Look::Inspector, Look::Designer, Look::Settings, Look::Form];
+
+    fn style(self) -> PropertyStyle {
+        match self {
+            Look::Inspector => PropertyStyle::inspector(),
+            Look::Designer => PropertyStyle::designer(),
+            Look::Settings => PropertyStyle::settings(),
+            Look::Form => PropertyStyle::form(),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Look::Inspector => "检查器",
+            Look::Designer => "设计工具",
+            Look::Settings => "设置",
+            Look::Form => "表单",
+        }
+    }
+
+    /// 四块小的面板各自的 id 前缀。
+    fn key(self) -> &'static str {
+        match self {
+            Look::Inspector => "inspector",
+            Look::Designer => "designer",
+            Look::Settings => "settings",
+            Look::Form => "form",
+        }
+    }
+}
+
 /// 输入构件的值：存在页面自己这里，构件只报出新值。
 #[derive(Clone, Default)]
 struct Form {
@@ -239,6 +284,11 @@ struct Form {
     enabled: bool,
     color: Rgba,
     rgb: [f32; 3],
+    opacity: f32,
+    locked: bool,
+    look: Look,
+    query: SharedString,
+    selected: bool,
 }
 
 /// 构件报出新值：写回页面的表单，再重画。
@@ -252,6 +302,25 @@ fn edit<T: 'static>(
             apply(&mut this.form, value);
             cx.notify();
         })
+    }
+}
+
+/// 行尾的「恢复默认值」、标题行上的按钮点了之后要改页面：写回表单，再重画。
+fn set(cx: &mut Context<Page>, apply: fn(&mut Form)) -> impl Fn(&mut Window, &mut App) + 'static {
+    let view = cx.entity();
+    move |_, cx| {
+        view.update(cx, |this, cx| {
+            apply(&mut this.form);
+            cx.notify();
+        })
+    }
+}
+
+/// 往日志里记一行。
+fn note(cx: &mut Context<Page>, line: &'static str) -> impl Fn(&mut Window, &mut App) + 'static {
+    let view = cx.entity();
+    move |_, cx| {
+        view.update(cx, |this, cx| this.shared.note(line, cx));
     }
 }
 
@@ -292,6 +361,8 @@ impl Page {
                 color: rgb(0x2c70e6),
                 rgb: [0.173, 0.439, 0.902],
                 enabled: true,
+                opacity: 100.0,
+                selected: true,
                 ..Form::default()
             },
             sections: PropertySections::collapsed(["color"]),
@@ -461,6 +532,7 @@ impl Page {
                     false => light_palette(),
                 };
                 this.shared.portal.set_palette(this.shared.palette(), cx);
+                apply_kit_theme(this.shared.palette(), cx);
                 this.shared.note("换了主题", cx);
                 cx.refresh_windows();
             });
@@ -604,6 +676,8 @@ impl Page {
         let enabled = edit(cx, |form, value: bool| form.enabled = value);
         let color = edit(cx, |form, value: Rgba| form.color = value);
         let wheel = edit(cx, |form, value: [f32; 3]| form.rgb = value);
+        let angle = edit(cx, |form, value: f32| form.rotation = value);
+        let icons = edit(cx, |form, value: Align| form.align = value);
         let form = self.form.clone();
         sheet(p, "fields-scroll")
             .child(heading(p, "输入构件"))
@@ -671,7 +745,16 @@ impl Page {
                     .child(field_row(
                         p,
                         "颜色".into(),
-                        color_field(p, "f-color", form.color, color).into_any_element(),
+                        color_field(p, "f-color", form.color, color)
+                            .picker([
+                                rgb(0xffffff),
+                                rgb(0x2c70e6),
+                                rgb(0x22c55e),
+                                rgb(0xf59e0b),
+                                rgb(0xef4444),
+                                rgb(0x111318),
+                            ])
+                            .into_any_element(),
                     ))
                     .child(slider_field(
                         p,
@@ -728,6 +811,28 @@ impl Page {
                         )
                         .into_any_element(),
                     ))
+                    .child(field_row(
+                        p,
+                        "角度".into(),
+                        // 小表盘拖着转；数值框照常能左右拖、点一下打字。
+                        angle_field(p, "f-angle", form.rotation, angle).into_any_element(),
+                    ))
+                    .child(field_row(
+                        p,
+                        "图标".into(),
+                        icon_choice(
+                            p,
+                            "f-icons",
+                            vec![
+                                (Align::Left, "icons/align-left.svg".into(), "左对齐".into()),
+                                (Align::Center, "icons/align-center.svg".into(), "居中".into()),
+                                (Align::Right, "icons/align-right.svg".into(), "右对齐".into()),
+                            ],
+                            Some(form.align),
+                            icons,
+                        )
+                        .into_any_element(),
+                    ))
                     .child(toggle_field(p, "启用", form.enabled, enabled))
                     .child(field_row(
                         p,
@@ -740,155 +845,336 @@ impl Page {
             .into_any_element()
     }
 
-    /// 属性面板：一列可折叠的分节，行和行对得齐。
+    /// 属性面板：左边一块能点的，样式能换；右边四套样式并排，画的是同一份内容。
     fn props(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.shared.palette();
         let form = self.form.clone();
-        let x = edit(cx, |form, value: f32| form.x = value);
-        let y = edit(cx, |form, value: f32| form.y = value);
-        let rotation = edit(cx, |form, value: f32| form.rotation = value);
-        let fit = edit(cx, |form, value: Mode| form.mode = value);
-        let enabled = edit(cx, |form, value: bool| form.enabled = value);
-        let color = edit(cx, |form, value: Rgba| form.color = value);
-
-        let transform = self.sections.is_open("transform");
-        let mut panel = property_panel("gallery-props").child(property_section(
-            p,
-            "g-sec-transform",
-            "变换",
-            transform,
-            toggle_section(cx, "transform"),
-        ));
-        if let Some(body) = property_section_body(
-            transform,
-            div()
-                .flex()
-                .flex_col()
-                .child(property_row(
-                    p,
-                    "位置",
-                    property_pair(
-                        number_field(
-                            p,
-                            "g-x",
-                            "X",
-                            form.x,
-                            -960.0,
-                            1920.0,
-                            1.0,
-                            Some("px".into()),
-                            x,
-                        ),
-                        number_field(
-                            p,
-                            "g-y",
-                            "Y",
-                            form.y,
-                            -540.0,
-                            1080.0,
-                            1.0,
-                            Some("px".into()),
-                            y,
-                        ),
-                        None,
-                    ),
-                ))
-                .child(property_row(
-                    p,
-                    "旋转",
-                    property_span(
-                        number_field(
-                            p,
-                            "g-rot",
-                            "角度",
-                            form.rotation,
-                            0.0,
-                            360.0,
-                            1.0,
-                            None,
-                            rotation,
-                        ),
-                        None,
-                    ),
-                )),
-        ) {
-            panel = panel.child(body);
-        }
-
-        let fit_open = self.sections.is_open("fit");
-        panel = panel.child(property_section(
-            p,
-            "g-sec-fit",
-            "适应",
-            fit_open,
-            toggle_section(cx, "fit"),
-        ));
-        if let Some(body) = property_section_body(
-            fit_open,
-            div()
-                .flex()
-                .flex_col()
-                .child(property_row(
-                    p,
-                    "模式",
-                    property_segments(
-                        p,
-                        "g-fit",
-                        [
-                            ("fit", "适应", Mode::Fit),
-                            ("fill", "填满", Mode::Fill),
-                            ("restore", "还原", Mode::Restore),
-                        ],
-                        |mode| mode == Mode::Restore,
-                        fit,
-                    ),
-                ))
-                .child(property_toggle(p, "可见", form.enabled, enabled)),
-        ) {
-            panel = panel.child(body);
-        }
-
-        let color_open = self.sections.is_open("color");
-        panel = panel.child(property_section(
-            p,
-            "g-sec-color",
-            "颜色",
-            color_open,
-            toggle_section(cx, "color"),
-        ));
-        if let Some(body) = property_section_body(
-            color_open,
-            property_row(
+        let on_look = edit(cx, |form, value: Look| form.look = value);
+        let on_query = edit(cx, |form, value: SharedString| form.query = value);
+        let main = self.inspector(
+            cx,
+            "main",
+            form.look.style(),
+            Some(PropertyHeader::new(p, "矩形").subtitle("位图图层 · 640 × 480")),
+            Some(PropertySearch::new(
                 p,
-                "填充",
-                property_span(color_field(p, "g-color", form.color, color), None),
-            ),
-        ) {
-            panel = panel.child(body);
-        }
-
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .p(px(16.0))
+                form.look.style(),
+                "main-search",
+                form.query.clone(),
+                on_query,
+            )),
+        );
+        let minis: Vec<AnyElement> = Look::ALL
+            .into_iter()
+            .map(|look| {
+                let style = look.style();
+                div()
+                    .flex_1()
+                    .min_w(px(300.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.text_faint)
+                            .child(format!("PropertyStyle::{}()", look.key())),
+                    )
+                    .child(
+                        div()
+                            .h(px(238.0))
+                            .rounded(p.r_md)
+                            .border_1()
+                            .border_color(p.border)
+                            .overflow_hidden()
+                            .child(self.inspector(cx, look.key(), style, None, None)),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        sheet(p, "props-scroll")
             .child(heading(p, "属性面板"))
             .child(para(
                 p,
-                "一根滚动的列：可折叠的分节，每节里是「名称 + 控件」的行。所有行的名称列同宽，控件从同一条竖线开始。".into(),
+                "一块 PropertyPanel：顶上是选中对象的标题和搜索框，下面一节一节可折叠的分节。样式（PropertyStyle）定形状——分节标题铺不铺横带、是不是卡片，名称在控件旁边还是上面，行距留白。左边这块能换样式，右边四块是四套现成的。".into(),
             ))
             .child(
                 div()
-                    .w(px(340.0))
                     .flex()
-                    .flex_col()
-                    .h_full()
-                    .rounded(p.r_lg)
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.panel_bg)
-                    .child(panel),
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(segmented(
+                        p,
+                        "props-look",
+                        Look::ALL
+                            .into_iter()
+                            .map(|look| (look, SharedString::from(look.name())))
+                            .collect(),
+                        Some(form.look),
+                        on_look,
+                    ))
+                    .child(button(p, "props-expand", "全部展开", false, cx.listener(
+                        |this, _: &ClickEvent, _, cx| {
+                            this.sections.expand_all();
+                            cx.notify();
+                        },
+                    )))
+                    .child(button(p, "props-selected", "选中 / 取消选中", false, cx.listener(
+                        |this, _: &ClickEvent, _, cx| {
+                            this.form.selected = !this.form.selected;
+                            cx.notify();
+                        },
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(12.0))
+                    .items_start()
+                    .child(
+                        div()
+                            .w(px(340.0))
+                            .h(px(500.0))
+                            .flex_shrink_0()
+                            .rounded(p.r_md)
+                            .border_1()
+                            .border_color(p.border)
+                            .overflow_hidden()
+                            .child(main),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(612.0))
+                            .h(px(500.0))
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap(px(12.0))
+                            .children(minis),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// 一块属性面板，画的是页面这份表单。`header`、`search` 给了就摆在顶上；
+    /// 没选中图层的时候只画一块空状态。
+    fn inspector(
+        &mut self,
+        cx: &mut Context<Self>,
+        key: &'static str,
+        style: PropertyStyle,
+        header: Option<PropertyHeader>,
+        search: Option<PropertySearch>,
+    ) -> AnyElement {
+        let p = self.shared.palette();
+        let form = self.form.clone();
+        let query = PropertyFilter::new(&form.query);
+        let id = |suffix: &str| ElementId::Name(format!("{key}-{suffix}").into());
+        let x = edit(cx, |form, value: f32| form.x = value);
+        let y = edit(cx, |form, value: f32| form.y = value);
+        let rotation = edit(cx, |form, value: f32| form.rotation = value);
+        let scale = edit(cx, |form, value: f32| form.scale = value);
+        let name = edit(cx, |form, value: SharedString| form.name = value);
+        let mode = edit(cx, |form, value: Mode| form.mode = value);
+        let align = edit(cx, |form, value: Align| form.align = value);
+        let enabled = edit(cx, |form, value: bool| form.enabled = value);
+        let color = edit(cx, |form, value: Rgba| form.color = value);
+        let opacity = edit(cx, |form, value: f32| form.opacity = value);
+        if !form.selected {
+            return PropertyEmpty::new(p, "没有选中的图层")
+                .icon(IconName::Frame.path())
+                .hint("在画布上点一个图层，它的属性就出现在这里")
+                .into_any_element();
+        }
+        let mut panel = PropertyPanel::new(p, style, id("panel"));
+        if let Some(header) = header {
+            panel = panel.header(header.tool(
+                "help",
+                IconName::Info.path(),
+                "这一页的属性说明",
+                note(cx, "点了标题上的说明按钮"),
+            ));
+        }
+        if let Some(search) = search {
+            panel = panel.search(search);
+        }
+        panel
+            .section(
+                id("sec-transform"),
+                "变换",
+                self.sections.is_open("transform"),
+                toggle_section(cx, "transform"),
+            )
+            .badge("3")
+            .filter(query.clone())
+            .tool(
+                IconName::RotateCw.path(),
+                "把这一节恢复默认",
+                note(cx, "点了「变换」的重置按钮"),
+            )
+            .row(
+                "位置",
+                property_group(
+                    p,
+                    [
+                        number_field(p, id("x"), "X", form.x, -960.0, 1920.0, 1.0, None, x)
+                            .bare()
+                            .axis('X'),
+                        number_field(p, id("y"), "Y", form.y, -540.0, 1080.0, 1.0, None, y)
+                            .bare()
+                            .axis('Y'),
+                    ],
+                ),
+            )
+            .row("旋转", angle_field(p, id("rot"), form.rotation, rotation))
+            .reset(form.rotation != 0.0, set(cx, |form| form.rotation = 0.0))
+            .hint("拖着左边的小表盘转，Shift 吸到 15 度；也能左右拖数值，点一下打字")
+            .row(
+                "缩放",
+                slider_field(
+                    p,
+                    id("scale"),
+                    "缩放",
+                    form.scale,
+                    0.0,
+                    4.0,
+                    0.1,
+                    Some("×".into()),
+                    scale,
+                )
+                .bare(),
+            )
+            .section(
+                id("sec-style"),
+                "外观",
+                self.sections.is_open("style"),
+                toggle_section(cx, "style"),
+            )
+            .filter(query.clone())
+            .row(
+                "填充",
+                color_field(p, id("color"), form.color, color).picker([
+                    rgb(0xffffff),
+                    rgb(0xf3f5f8),
+                    rgb(0x9aa4b4),
+                    rgb(0x2c70e6),
+                    rgb(0x22c55e),
+                    rgb(0xf59e0b),
+                    rgb(0xef4444),
+                    rgb(0x111318),
+                ]),
+            )
+            .row(
+                "不透明度",
+                number_field(
+                    p,
+                    id("opacity"),
+                    "",
+                    form.opacity,
+                    0.0,
+                    100.0,
+                    1.0,
+                    Some("%".into()),
+                    opacity,
+                ),
+            )
+            .reset(form.opacity != 100.0, set(cx, |form| form.opacity = 100.0))
+            .row(
+                "可见",
+                property_switch(p, id("visible"), form.enabled, enabled),
+            )
+            .row(
+                "锁定",
+                property_check(
+                    id("locked"),
+                    form.locked,
+                    edit(cx, |form, value: bool| form.locked = value),
+                ),
+            )
+            .hint("锁住的图层在画布上点不到")
+            .section(
+                id("sec-content"),
+                "内容",
+                self.sections.is_open("content"),
+                toggle_section(cx, "content"),
+            )
+            .filter(query.clone())
+            .row(
+                "名称",
+                text_field(
+                    p,
+                    id("name"),
+                    "名称",
+                    "给这一层起个名字",
+                    form.name.clone(),
+                    name,
+                )
+                .bare(),
+            )
+            .row(
+                "模式",
+                select_field(
+                    p,
+                    id("mode"),
+                    "模式",
+                    vec![
+                        (Mode::Fit, "适应".into()),
+                        (Mode::Fill, "填满".into()),
+                        (Mode::Restore, "还原".into()),
+                    ],
+                    Some(form.mode),
+                    mode,
+                )
+                .bare(),
+            )
+            .row(
+                "对齐",
+                icon_choice(
+                    p,
+                    id("align"),
+                    vec![
+                        (Align::Left, "icons/align-left.svg".into(), "左对齐".into()),
+                        (
+                            Align::Center,
+                            "icons/align-center.svg".into(),
+                            "居中".into(),
+                        ),
+                        (
+                            Align::Right,
+                            "icons/align-right.svg".into(),
+                            "右对齐".into(),
+                        ),
+                    ],
+                    Some(form.align),
+                    align,
+                ),
+            )
+            .section(
+                id("sec-blend"),
+                "混合选项",
+                self.sections.is_open("blend"),
+                toggle_section(cx, "blend"),
+            )
+            .nested()
+            .filter(query)
+            .row(
+                "混合",
+                segmented(
+                    p,
+                    id("blend-mode"),
+                    vec![
+                        (0, "正常".into()),
+                        (1, "正片叠底".into()),
+                        (2, "滤色".into()),
+                    ],
+                    Some(0),
+                    edit(cx, |_, _: i32| {}),
+                ),
             )
             .into_any_element()
     }
@@ -1288,6 +1574,8 @@ impl Gallery {
             true => light_palette(),
             false => dark_palette(),
         }));
+        // 借来的输入框、开关跟着 gpui-kit 的主题走，先让主题和调色板对上。
+        apply_kit_theme(*colors.borrow(), cx);
         let portal = Portal::new("gallery", *colors.borrow(), window, cx);
         let log = cx.new(|_| Log {
             lines: Vec::new(),
@@ -1355,9 +1643,37 @@ impl Render for Gallery {
     }
 }
 
+/// 示例自己带的几个图标（对齐），其余的还用 gpui-kit 自带的那套：
+/// 应用带自己的 svg 也是这么接。
+struct GalleryAssets;
+
+impl gpui_kit::AssetSource for GalleryAssets {
+    fn load(
+        &self,
+        path: &str,
+    ) -> Result<Option<std::borrow::Cow<'static, [u8]>>, gpui_kit::private::anyhow::Error> {
+        Ok(match path {
+            "icons/align-left.svg" => Some(std::borrow::Cow::Borrowed(
+                &b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><line x1=\"21\" x2=\"3\" y1=\"6\" y2=\"6\"/><line x1=\"15\" x2=\"3\" y1=\"12\" y2=\"12\"/><line x1=\"17\" x2=\"3\" y1=\"18\" y2=\"18\"/></svg>"[..],
+            )),
+            "icons/align-center.svg" => Some(std::borrow::Cow::Borrowed(
+                &b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><line x1=\"21\" x2=\"3\" y1=\"6\" y2=\"6\"/><line x1=\"17\" x2=\"7\" y1=\"12\" y2=\"12\"/><line x1=\"19\" x2=\"5\" y1=\"18\" y2=\"18\"/></svg>"[..],
+            )),
+            "icons/align-right.svg" => Some(std::borrow::Cow::Borrowed(
+                &b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><line x1=\"21\" x2=\"3\" y1=\"6\" y2=\"6\"/><line x1=\"21\" x2=\"9\" y1=\"12\" y2=\"12\"/><line x1=\"21\" x2=\"7\" y1=\"18\" y2=\"18\"/></svg>"[..],
+            )),
+            _ => gpui_kit::assets::AllAssets.load(path)?,
+        })
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>, gpui_kit::private::anyhow::Error> {
+        gpui_kit::assets::AllAssets.list(path)
+    }
+}
+
 fn main() {
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::AllAssets)
+        .with_assets(GalleryAssets)
         .run(|cx| {
             gpui_kit::init(cx);
             let options = WindowOptions {

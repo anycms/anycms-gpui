@@ -1,7 +1,7 @@
 //! 构件读的颜色和尺寸。应用按自己的主题填一份，画的时候传给构件；
-//! 这里只有数据和几个换算，不读任何全局状态。
+//! 这里只有数据和几个换算，构件不读任何全局状态；`apply_kit_theme` 反过来，把调色板写给 gpui-kit 的主题。
 
-use gpui_kit::{Pixels, Rgba, rgb};
+use gpui_kit::{App, Pixels, Rgba, rgb};
 
 /// 界面用到的全部颜色和尺寸。没有默认值：应用按自己的主题把每个字段填好，深浅两套各一份。
 ///
@@ -122,6 +122,82 @@ impl Palette {
             rgb(0x000000)
         }
     }
+}
+
+/// 让 gpui-kit 自带构件（输入框的光标和选区、开关、下拉、滑杆、提示）的配色和这份调色板一致。
+///
+/// 输入框里闪烁的光标、选中的文字底色只有 gpui-kit 的主题管得了，`fields` 里借用它输入框的构件
+/// 因此跟着主题走。应用启动时调一次，换主题时再调：
+///
+/// ```no_run
+/// use anycms_gpui::{Palette, apply_kit_theme};
+/// use gpui_kit::App;
+///
+/// fn install(palette: Palette, cx: &mut App) {
+///     apply_kit_theme(palette, cx);
+/// }
+/// ```
+pub fn apply_kit_theme(palette: Palette, cx: &mut App) {
+    use gpui_kit::component::theme::{Theme, ThemeMode};
+
+    // 切模式和改颜色要分两步：同一步里切模式，随后装进来的主题会把改过的颜色盖掉。
+    Theme::change(
+        match palette.dark {
+            true => ThemeMode::Dark,
+            false => ThemeMode::Light,
+        },
+        None,
+        cx,
+    );
+    Theme::update(cx, |theme| {
+        theme.background = palette.app_bg.into();
+        theme.foreground = palette.text_primary.into();
+        theme.muted = palette.row_bg.into();
+        theme.muted_foreground = palette.text_muted.into();
+        theme.border = palette.border.into();
+        theme.input = palette.border_strong.into();
+        theme.ring = palette.accent_bg.into();
+        theme.caret = palette.text_primary.into();
+        theme.selection = Palette::tint(palette.accent_bg, 0.32).into();
+        theme.primary = palette.accent_bg.into();
+        theme.primary_hover = palette.accent_hover_bg.into();
+        theme.primary_active = palette.accent_hover_bg.into();
+        theme.primary_foreground = palette.accent_text.into();
+        theme.accent = palette.button_hover_bg.into();
+        theme.accent_foreground = palette.text_primary.into();
+        theme.secondary = palette.button_bg.into();
+        theme.secondary_hover = palette.button_hover_bg.into();
+        theme.secondary_active = palette.button_active_bg.into();
+        theme.secondary_foreground = palette.text_primary.into();
+        theme.button = palette.button_bg.into();
+        theme.button_hover = palette.button_hover_bg.into();
+        theme.button_active = palette.button_active_bg.into();
+        theme.button_foreground = palette.text_primary.into();
+        theme.list_hover = palette.button_hover_bg.into();
+        theme.list_active = palette.button_active_bg.into();
+        theme.list_active_border = palette.accent_bg.into();
+        theme.list_even = palette.row_bg.into();
+        theme.popover = palette.panel_bg.into();
+        theme.popover_foreground = palette.text_primary.into();
+        theme.sidebar = palette.sidebar_bg.into();
+        theme.sidebar_border = palette.border.into();
+        theme.title_bar = palette.sidebar_bg.into();
+        theme.title_bar_border = palette.border.into();
+        theme.tab = palette.sidebar_bg.into();
+        theme.tab_bar = palette.row_bg.into();
+        theme.tab_foreground = palette.text_muted.into();
+        theme.tab_active = palette.panel_bg.into();
+        theme.tab_active_foreground = palette.text_primary.into();
+        theme.link = palette.accent_bg.into();
+        theme.success = palette.ok.into();
+        theme.warning = palette.warn.into();
+        theme.danger = palette.danger.into();
+        theme.red = palette.danger.into();
+        theme.green = palette.ok.into();
+        theme.blue = palette.accent_bg.into();
+        theme.radius = palette.r_md;
+        theme.radius_lg = palette.r_lg;
+    });
 }
 
 /// 相对亮度（WCAG）；透明度按不透明算。

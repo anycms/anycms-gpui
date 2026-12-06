@@ -2,7 +2,10 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{
+    Sizable as _, Size,
+    input::{Input, InputEvent, InputState},
+};
 use gpui_kit::{
     App, AppContext as _, ElementId, Entity, Focusable as _, IntoElement, RenderOnce, SharedString,
     Styled, Subscription, Window, px,
@@ -22,6 +25,7 @@ pub struct TextField {
     placeholder: SharedString,
     value: SharedString,
     secret: bool,
+    bare: bool,
     on_change: ChangeHandler,
 }
 
@@ -42,6 +46,7 @@ pub fn text_field(
         placeholder: placeholder.into(),
         value: value.into(),
         secret: false,
+        bare: false,
         on_change: Rc::new(on_change),
     }
 }
@@ -59,6 +64,14 @@ pub fn secret_field(
     TextField {
         secret: true,
         ..text_field(palette, id, label, placeholder, value, on_change)
+    }
+}
+
+impl TextField {
+    /// 只有输入框，不带名称列：放进属性面板的行里（`PropertyRow`），名称由那一行写。
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
     }
 }
 
@@ -99,14 +112,22 @@ impl RenderOnce for TextField {
                 input.set_value(self.value.clone(), window, cx);
             }
         });
-        let mut element = Input::new(&input).h(px(32.0)).appearance(true);
+        let mut element = Input::new(&input).appearance(true);
+        if self.bare {
+            // 不带名称的那种放进属性面板的行里，矮一档才装得进一行。
+            element = element.with_size(Size::Small);
+        }
         if secret {
             element = element.mask_toggle();
+        }
+        let element = element.flex_1().min_w(px(0.0));
+        if self.bare {
+            return element.into_any_element();
         }
         field_row(
             self.palette,
             self.label.clone(),
-            element.flex_1().max_w(px(360.0)).into_any_element(),
+            element.max_w(px(360.0)).into_any_element(),
         )
         .into_any_element()
     }
