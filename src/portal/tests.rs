@@ -9,11 +9,13 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Axis, Context, ElementId, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
-    Styled as _, TestAppContext, TestSupportExt as _, Window, div, point, px, rgb, size,
+    ScrollDelta, Styled as _, TestAppContext, TestSupportExt as _, Window, div, point, px, rgb,
+    size,
 };
 
 use super::skin::{close_id, dock_id, tab_id, zoom_id};
 use super::*;
+use crate::tabset::TabVariant;
 
 const NAMES: [&str; 6] = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"];
 
@@ -1226,4 +1228,124 @@ fn icons_default_to_the_bundled_set_and_can_be_swapped() {
     };
     assert_eq!(swapped.close, "icons/my-x.svg");
     assert_eq!(swapped.dock_left, PortalIcons::default().dock_left);
+}
+
+/// 五页挤在一个 300 宽的组里，当前页是最后一页：页签收到最窄，多出来的滚出去，当前页留在视野里。
+fn crowded(cx: &mut TestAppContext) -> Fixture {
+    open(cx, 6, |portal, pages, window, cx| {
+        portal.set_center(
+            PortalLayout::row()
+                .child_sized(
+                    PortalLayout::tabs()
+                        .panels(pages[..5].iter().cloned())
+                        .active(4),
+                    300.0,
+                )
+                .child(PortalLayout::single(pages[5].clone())),
+            window,
+            cx,
+        );
+    })
+}
+
+#[test]
+fn tabs_shrink_then_scroll_and_the_current_one_stays_in_view() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = crowded(&mut cx);
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        // 那一组的内容框和它的页签行一样宽。
+        let bar = window.find("epsilon").bounds();
+        let last = window.find(tab_id(id(&f.pages[4]))).bounds();
+        assert!(
+            last.left() >= bar.left() && last.right() <= bar.right(),
+            "当前页要滚进视野：{last:?}，页签行 {bar:?}"
+        );
+        assert!(
+            window.find(tab_id(id(&f.pages[0]))).bounds().right() <= bar.left(),
+            "前面的页签滚出去了"
+        );
+        assert!(
+            last.size.width >= px(88.0),
+            "收到最窄就不再收：{:?}",
+            last.size.width
+        );
+    });
+}
+
+#[test]
+fn the_wheel_scrolls_the_tab_bar() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = crowded(&mut cx);
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        let before = window.find(tab_id(id(&f.pages[4]))).bounds().left();
+        // 鼠标滚轮只有上下，横着排的页签拿它左右滚。
+        window.scroll(
+            tab_id(id(&f.pages[4])),
+            ScrollDelta::Pixels(point(px(0.0), px(120.0))),
+            cx,
+        );
+        assert!(
+            window.find(tab_id(id(&f.pages[4]))).bounds().left() > before,
+            "滚轮往上，页签往右滚"
+        );
+    });
+}
+
+#[test]
+fn the_tab_bar_takes_its_look_from_the_options() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = open(&mut cx, 2, |portal, pages, window, cx| {
+        portal.set_center(
+            PortalLayout::tabs()
+                .panel(pages[0].clone())
+                .panel(pages[1].clone()),
+            window,
+            cx,
+        );
+    });
+    let bar_height = |window: &Window| window.find("portal-tab-bar").bounds().size.height;
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        assert_eq!(bar_height(window), px(36.0), "默认是凸起的那种");
+        f.portal.set_options(
+            PortalOptions {
+                tab_style: Rc::new(TabVariant::Pill),
+                ..PortalOptions::default()
+            },
+            cx,
+        );
+        frames(window, cx);
+        assert_eq!(bar_height(window), px(34.0), "换了样式，页签行跟着变高矮");
+    });
+}
+
+#[test]
+fn a_divider_shows_its_handle_under_the_pointer() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let f = open(&mut cx, 2, |portal, pages, window, cx| {
+        portal.set_center(
+            PortalLayout::row()
+                .child_sized(pages[0].clone(), 300.0)
+                .child(pages[1].clone()),
+            window,
+            cx,
+        );
+    });
+    with(&mut cx, &f, |window, cx| {
+        frames(window, cx);
+        assert!(!is_shown(window, "portal-handle-pill"));
+        // 分割条在两组的交界上，横贯整扇窗口。
+        window.simulate_mouse_move(point(px(300.0), px(300.0)), cx);
+        frames(window, cx);
+        assert!(is_shown(window, "portal-handle-pill"), "压上去鼓出把手");
+        window.simulate_mouse_move(point(px(150.0), px(300.0)), cx);
+        frames(window, cx);
+        assert!(!is_shown(window, "portal-handle-pill"), "移开就收回去");
+    });
 }

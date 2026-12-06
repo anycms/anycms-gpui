@@ -12,21 +12,23 @@ use gpui_kit::base::dock::{
     PaneNode, PaneRef, PanelId, PanelView, TabGroupContext, TabGroupRenderer,
 };
 use gpui_kit::base::{
-    HandleEdge, LayoutDirection, ResizeHandleContext, ResizeHandleRenderer, resize_handle,
+    HandleEdge, LayoutDirection, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState,
+    StyledExt as _, resize_handle,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Axis, Bounds, Context, Div, Element, ElementId,
-    Empty, GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Render, Rgba, SharedString, Stateful,
-    StatefulInteractiveElement as _, Style, StyleRefinement, Styled as _, TestSupportExt as _,
-    WeakEntity, Window, div, px, size, svg,
+    AnyElement, AnyView, App, AppContext as _, Axis, Bounds, BoxShadow, Context, Div, Element,
+    ElementId, Empty, GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement,
+    LayoutId, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Rgba,
+    SharedString, Stateful, StatefulInteractiveElement as _, Style, StyleRefinement, Styled as _,
+    TestSupportExt as _, WeakEntity, Window, div, point, px, size, svg,
 };
 
 use crate::palette::Palette;
+use crate::tabset::{self, TabContent, TabStrip, style::TabPlacement};
 
 use super::{
-    DockArea, PORTAL_CONTROL, PORTAL_TAB_HEIGHT, PortalIcons, PortalOptions,
+    DockArea, PORTAL_CONTROL, PortalIcons, PortalOptions,
     panel::{MissingPanel, PortalPanelHandle},
 };
 
@@ -38,8 +40,8 @@ const REGIONS: [DockPlacement; 4] = [
     DockPlacement::Bottom,
 ];
 
-/// 拖动中的面板预览占多大。
-const PREVIEW_SIZE: gpui_kit::Size<Pixels> = size(px(96.0), px(PORTAL_TAB_HEIGHT));
+/// 拖动中的面板预览多宽。
+const PREVIEW_WIDTH: Pixels = px(96.0);
 
 pub(crate) struct PortalSkin {
     pub(crate) shared: Rc<Shared>,
@@ -184,10 +186,11 @@ fn title_of(panel: &Arc<dyn PanelView>, window: &mut Window, cx: &mut App) -> An
     }
 }
 
-/// 拖动面板时跟着鼠标走的那一小块：面板的标题。
+/// 拖动面板时跟着鼠标走的那一小块：面板的标题，和页签一样高。
 struct DragPreview {
     panel: Arc<dyn PanelView>,
     palette: Palette,
+    height: Pixels,
 }
 
 impl Render for DragPreview {
@@ -198,7 +201,7 @@ impl Render for DragPreview {
             .flex()
             .flex_shrink_0()
             .items_center()
-            .h(px(PORTAL_TAB_HEIGHT))
+            .h(self.height)
             .px(px(12.0))
             .rounded(p.r_sm)
             .border_1()
@@ -210,28 +213,36 @@ impl Render for DragPreview {
     }
 }
 
-/// 分割条、停靠区的边：一根细线，鼠标压上去变成主题色，中间鼓起一小段。
+/// 分割条、停靠区的边：一根细线。鼠标压上去中间鼓起一小段，拖着走的时候线也变成主题色。
 fn divider(p: Palette, handle: &ResizeHandleContext) -> AnyElement {
     let line = match handle.axis() {
         Axis::Horizontal => div().w(px(1.0)).h_full(),
         Axis::Vertical => div().h(px(1.0)).w_full(),
     };
+    let active = handle.is_active();
     line.flex_none()
         .relative()
-        .bg(if handle.is_active() {
-            p.accent_bg
-        } else {
-            p.border_strong
-        })
-        .when(handle.is_active(), |line| {
-            line.child(pill(handle.axis(), p.accent_bg))
-        })
+        .bg(if active { p.accent_bg } else { p.border_strong })
+        .when(
+            active || handle.state() == ResizeHandleState::Hovered,
+            |line| {
+                line.child(pill(
+                    handle.axis(),
+                    match active {
+                        true => p.accent_bg,
+                        false => Palette::tint(p.accent_bg, 0.6),
+                    },
+                ))
+            },
+        )
         .into_any_element()
 }
 
 /// 分割条上鼓起的那一小段。
-fn pill(axis: Axis, color: Rgba) -> Div {
+fn pill(axis: Axis, color: Rgba) -> impl IntoElement {
     div()
+        .id("portal-handle-pill")
+        .test_support()
         .absolute()
         .top_1_2()
         .left_1_2()
@@ -304,6 +315,8 @@ impl GroupSkin {
     fn tab_bar(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> AnyElement {
         let p = self.shared.palette();
         let options = self.shared.settings();
+        let style = &options.tab_style;
+        let bar = style.bar(p);
         let collapsed = group.is_collapsed();
         let droppable = group.is_droppable();
         let visible: Vec<usize> = group
@@ -342,121 +355,140 @@ impl GroupSkin {
             .filter(|(placement, ..)| !matches!(placement, DockPlacement::Right));
         let trailing = dock.filter(|(placement, ..)| matches!(placement, DockPlacement::Right));
 
-        let mut bar = div()
+        // 收起的组哪一页都不算当前页。
+        let selected = (!collapsed)
+            .then_some(shown_ix)
+            .flatten()
+            .and_then(|ix| visible.iter().position(|&at| at == ix));
+        let strip = TabStrip::new(
+            ("portal-strip", group.node().as_u64()).into(),
+            window,
+            cx,
+            TabPlacement::Top,
+            &bar,
+            style.indicator(p),
+            style.band(p, TabPlacement::Top),
+            visible.len(),
+            selected,
+        );
+        let labels = strip.labels();
+        let look = style.tab(p, TabPlacement::Top);
+        let tabs = visible
+            .iter()
+            .enumerate()
+            .map(|(at, &ix)| {
+                let panel = Arc::clone(&group.panels()[ix]);
+                let id = panel.panel_id(cx);
+                let current = !collapsed && Some(ix) == shown_ix;
+                let closable = !collapsed
+                    && options.close_buttons
+                    && current
+                    && group.is_panel_closable(id, cx);
+                let drag = group
+                    .is_draggable()
+                    .then(|| group.drag_panel(ix, cx))
+                    .flatten();
+                let close = closable.then(|| {
+                    let group = group.clone();
+                    (
+                        options.icons.close.clone(),
+                        Rc::new(move |_: usize, window: &mut Window, cx: &mut App| {
+                            cx.stop_propagation();
+                            group.close(id, window, cx);
+                        }) as tabset::Callback,
+                    )
+                });
+                let select = {
+                    let group = group.clone();
+                    let reopen = reopen.clone();
+                    move |at: usize, window: &mut Window, cx: &mut App| {
+                        group.select_tab(at, window, cx);
+                        if let Some(area) = &reopen {
+                            area.update(cx, |area, cx| {
+                                if !area.is_dock_open(DockPlacement::Bottom) {
+                                    area.toggle_dock(DockPlacement::Bottom, window, cx);
+                                }
+                            });
+                        }
+                    }
+                };
+                let mut tab = tabset::tab(
+                    at,
+                    (tab_id(id), close_id(id)),
+                    TabContent {
+                        label: title_of(&panel, window, cx),
+                        icon: None,
+                        badge: None,
+                        prefix: None,
+                        suffix: None,
+                    },
+                    current,
+                    false,
+                    &look,
+                    false,
+                    Some(Rc::new(select) as tabset::Callback),
+                    close,
+                    labels.clone(),
+                    p,
+                );
+                if !collapsed {
+                    let height = bar.height;
+                    tab = tab
+                        .when_some(drag, |tab, drag| {
+                            tab.on_drag(drag, {
+                                let panel = Arc::clone(&panel);
+                                let palette = p;
+                                move |drag, offset, _, cx| {
+                                    cx.stop_propagation();
+                                    drag.set_drag_offset(offset);
+                                    drag.set_preview_size(size(PREVIEW_WIDTH, height));
+                                    cx.new(|_| DragPreview {
+                                        panel: Arc::clone(&panel),
+                                        palette,
+                                        height,
+                                    })
+                                }
+                            })
+                        })
+                        .when(droppable, |tab| {
+                            tab.drag_over::<DragPanel>(move |style, _, _, _| style.bg(tint))
+                                .on_drop({
+                                    let group = group.clone();
+                                    move |drag: &DragPanel, window, cx| {
+                                        group.drop_panel(drag.clone(), Some(ix), true, window, cx);
+                                    }
+                                })
+                        });
+                }
+                div().child(tab).into_any_element()
+            })
+            .collect();
+
+        let mut bar_el = div()
             .id("portal-tab-bar")
+            .test_support()
             .flex_shrink_0()
-            .h(px(PORTAL_TAB_HEIGHT))
+            .h(bar.height)
             .min_w(px(0.0))
-            .overflow_hidden()
             .flex()
             .flex_row()
             .items_center()
-            .bg(p.row_bg)
-            .border_b_1()
-            .border_color(p.border);
+            .gap(px(tabset::BAR_GAP))
+            .refine_style(&bar.frame);
+        // 页签行的样子：挨着内容那条边上的细线，垫在页签背后的色带和选中标记。
+        bar_el = bar_el
+            .when_some(bar.border, |bar, color| {
+                bar.child(tabset::bar_line(TabPlacement::Top, color))
+            })
+            .children(strip.under());
         // 左边和底下那条的按钮在页签行开头；右边那条的排在行尾。
         if let Some((placement, open, area)) = leading {
-            bar = bar
-                .child(div().flex_shrink_0().w(px(4.0)))
-                .child(dock_toggle(placement, open, &options.icons, p, area));
+            bar_el = bar_el.child(dock_toggle(placement, open, &options.icons, p, area));
         }
-        for &ix in &visible {
-            let panel = Arc::clone(&group.panels()[ix]);
-            let id = panel.panel_id(cx);
-            let current = !collapsed && Some(ix) == shown_ix;
-            let closable =
-                !collapsed && options.close_buttons && current && group.is_panel_closable(id, cx);
-            let drag = group
-                .is_draggable()
-                .then(|| group.drag_panel(ix, cx))
-                .flatten();
-            // 页签多了放不下时各让一点、标题截断，不去挤行尾的按钮。
-            let mut tab = div()
-                .id(tab_id(id))
-                .test_support()
-                .min_w(px(48.0))
-                .h_full()
-                .max_w(px(200.0))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .px(px(10.0))
-                .rounded_t(p.r_sm)
-                .text_sm()
-                .whitespace_nowrap()
-                .text_color(if current {
-                    p.text_primary
-                } else {
-                    p.text_muted
-                })
-                .when(current, |tab| tab.bg(p.panel_bg));
-            if !collapsed {
-                tab = tab
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(p.button_hover_bg));
-            }
-            tab = tab.on_click({
-                let group = group.clone();
-                let reopen = reopen.clone();
-                move |_, window, cx| {
-                    group.select_tab(ix, window, cx);
-                    if let Some(area) = &reopen {
-                        area.update(cx, |area, cx| {
-                            if !area.is_dock_open(DockPlacement::Bottom) {
-                                area.toggle_dock(DockPlacement::Bottom, window, cx);
-                            }
-                        });
-                    }
-                }
-            });
-            tab = tab.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(title_of(&panel, window, cx)),
-            );
-            if closable {
-                tab = tab.child(icon_button(close_id(id), options.icons.close.clone(), p, {
-                    let group = group.clone();
-                    move |window, cx| {
-                        cx.stop_propagation();
-                        group.close(id, window, cx);
-                    }
-                }));
-            }
-            if !collapsed {
-                tab = tab
-                    .when_some(drag, |tab, drag| {
-                        tab.on_drag(drag, {
-                            let panel = Arc::clone(&panel);
-                            let palette = p;
-                            move |drag, offset, _, cx| {
-                                cx.stop_propagation();
-                                drag.set_drag_offset(offset);
-                                drag.set_preview_size(PREVIEW_SIZE);
-                                cx.new(|_| DragPreview {
-                                    panel: Arc::clone(&panel),
-                                    palette,
-                                })
-                            }
-                        })
-                    })
-                    .when(droppable, |tab| {
-                        tab.drag_over::<DragPanel>(move |style, _, _, _| style.bg(tint))
-                            .on_drop({
-                                let group = group.clone();
-                                move |drag: &DragPanel, window, cx| {
-                                    group.drop_panel(drag.clone(), Some(ix), true, window, cx);
-                                }
-                            })
-                    });
-            }
-            bar = bar.child(tab);
-        }
-
+        // 页签多了放不下时先收缩、标题截断，再放不下就顺着滚，换了页当前页自己滚进视野。
+        bar_el = bar_el.child(strip.viewport(strip.strip(tabs, false)));
         // 页签后面空着的地方：面板拖到这里就并进这一组。
-        bar = bar.child(
+        bar_el = bar_el.child(
             div()
                 .id("portal-tab-space")
                 .flex_1()
@@ -476,6 +508,8 @@ impl GroupSkin {
                         })
                 }),
         );
+        // 画在页签上面一层：当前页两头的脚，贴着标题的选中标记。
+        bar_el = bar_el.children(strip.front());
         if !collapsed {
             let tools = match group.active_panel().and_then(PortalPanelHandle::of) {
                 Some(handle) => handle.toolbar(window, cx),
@@ -490,7 +524,6 @@ impl GroupSkin {
                 .flex_row()
                 .items_center()
                 .gap(px(4.0))
-                .pl(px(6.0))
                 .pr(px(4.0));
             for tool in tools {
                 tail = tail.child(tool);
@@ -505,24 +538,55 @@ impl GroupSkin {
                     move |window, cx| group.toggle_zoom(window, cx)
                 }));
             }
-            bar = bar.child(tail);
+            bar_el = bar_el.child(tail);
         }
         if let Some((placement, open, area)) = trailing {
-            bar = bar
-                .child(div().flex_shrink_0().w(px(4.0)))
-                .child(dock_toggle(placement, open, &options.icons, p, area));
+            bar_el = bar_el.child(dock_toggle(placement, open, &options.icons, p, area));
         }
-        bar.into_any_element()
+        bar_el.into_any_element()
     }
 }
 
 impl TabGroupRenderer for GroupSkin {
+    /// 页签组的框不铺底色：页签行上空着的地方、内容框圆角外头露出来的是区域自己的底。
     fn frame(&self, _: &TabGroupContext, _: &mut Window, _: &mut App) -> Stateful<Div> {
-        div().id("portal-group").bg(self.shared.palette().panel_bg)
+        div().id("portal-group")
     }
 
+    /// 内容框，按页签行样式的 `frame` 画：底色、边线、圆角；和页签行连成一体的，挨着的那条边不描线。
+    /// 边线画成描在里头的阴影，不占地方，面板的大小不随样式变。
     fn content_frame(&self, _: &TabGroupContext, _: &mut Window, _: &mut App) -> Stateful<Div> {
-        div().id("portal-group-content").relative()
+        let frame = self
+            .shared
+            .settings()
+            .tab_style
+            .frame(self.shared.palette());
+        // 横着排的页签行在上头，连成一体时不描顶边。
+        let line = |offset: Point<Pixels>| BoxShadow {
+            color: frame.border.unwrap_or_default().into(),
+            offset,
+            blur_radius: px(0.0),
+            spread_radius: px(0.0),
+            inset: true,
+        };
+        div()
+            .id("portal-group-content")
+            .relative()
+            .bg(frame.bg)
+            .when(frame.border.is_some(), |this| {
+                this.shadow(vec![
+                    line(point(px(1.0), px(0.0))),
+                    line(point(px(-1.0), px(0.0))),
+                    line(point(px(0.0), px(-1.0))),
+                ])
+                .when(!frame.joined, |this| {
+                    this.shadow(vec![line(point(px(0.0), px(1.0)))])
+                })
+            })
+            .map(|this| match frame.joined {
+                true => this.rounded_b(frame.radius),
+                false => this.rounded(frame.radius),
+            })
     }
 
     fn render_tab_bar(

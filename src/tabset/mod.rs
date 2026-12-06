@@ -51,17 +51,18 @@ use std::{
 use gpui_kit::base::{ElementExt as _, ScrollableMask, StyledExt as _, Tab, Tabs};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Axis, Bounds, BoxShadow, Corners, ElementId, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, PathBuilder, Pixels, Point, Refineable as _,
-    RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled as _, TestSupportExt as _, Window, canvas, div, fill, point, px, size, svg,
+    AnyElement, App, Axis, Bounds, BoxShadow, Corners, Div, ElementId, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, PathBuilder, Pixels,
+    Point, Refineable as _, RenderOnce, Rgba, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, TestSupportExt as _, Window,
+    canvas, div, fill, point, px, size, svg,
 };
 
 use crate::palette::Palette;
 
 pub mod style;
 
-use style::{mirror, mirror_frame};
+use style::{disabled_ink, mirror, mirror_frame};
 
 pub use style::{
     Band, BarAnchor, BarStyle, Fillet, FrameStyle, Indicator, IndicatorAnchor, SIDE_WIDTH, TabLook,
@@ -82,9 +83,9 @@ const TAB_MIN_WIDTH: f32 = 88.0;
 /// 贴着标题的选中标记最短这么长。
 const LABEL_MARK_MIN: f32 = 32.0;
 /// 页签行上，页签和行首行尾控件之间的间距。
-const BAR_GAP: f32 = 8.0;
+pub(crate) const BAR_GAP: f32 = 8.0;
 
-type Callback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+pub(crate) type Callback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type Content = Box<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
 /// 每个页签标题画在哪儿，给贴着标题的选中标记量长短用。
 type LabelSlots = Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>;
@@ -727,28 +728,38 @@ fn paint_mark(
     window.paint_quad(fill(rect, indicator.color).corner_radii(indicator.radius));
 }
 
-/// 一个页签。`close` 给了才有关闭按钮：图标，和点了调的回调。
+/// 一个页签里画的东西。`label` 是标题，其余都可以没有。
+pub(crate) struct TabContent {
+    pub(crate) label: AnyElement,
+    pub(crate) icon: Option<SharedString>,
+    pub(crate) badge: Option<SharedString>,
+    pub(crate) prefix: Option<AnyElement>,
+    pub(crate) suffix: Option<AnyElement>,
+}
+
+/// 一个页签。`ids` 是页签自己的和它的关闭按钮的元素 id；`close` 给了才有关闭按钮：图标，和点了调的回调。
+/// 返回的页签还能接着挂拖放。
 #[allow(clippy::too_many_arguments)]
-fn tab(
+pub(crate) fn tab(
     ix: usize,
-    item: TabItem,
+    ids: (ElementId, ElementId),
+    content: TabContent,
     selected: bool,
+    disabled: bool,
     look: &TabLook,
     vertical: bool,
     on_change: Option<Callback>,
     close: Option<(SharedString, Callback)>,
     label_slots: Option<LabelSlots>,
     p: Palette,
-) -> AnyElement {
-    let TabItem {
+) -> Tab {
+    let TabContent {
         label,
         icon,
         badge,
-        disabled,
         prefix,
         suffix,
-        ..
-    } = item;
+    } = content;
 
     let mut style = StyleRefinement::default().justify_start().gap(px(6.0));
     // 竖着排的页签占满页签行的宽度。
@@ -766,7 +777,8 @@ fn tab(
     }
 
     let accent: Hsla = p.accent_bg.into();
-    let mut tab = Tab::new(("tabset-tab", ix))
+    let (tab_id, close_id) = ids;
+    let mut tab = Tab::new(tab_id)
         .selected(selected)
         .disabled(disabled)
         .focus_visible(move |style| {
@@ -793,13 +805,12 @@ fn tab(
     }
     tab = tab.children(prefix);
     if let Some(icon) = icon {
-        tab = tab.child(
-            svg()
-                .path(icon)
-                .size(px(14.0))
-                .flex_shrink_0()
-                .text_color(p.text_muted),
-        );
+        tab = tab.child(svg().path(icon).size(px(14.0)).flex_shrink_0().text_color(
+            match disabled {
+                true => disabled_ink(p),
+                false => p.text_muted,
+            },
+        ));
     }
     // 标题画在哪儿要记下来，贴着标题的选中标记才知道自己多长。
     let label_element = match label_slots {
@@ -844,7 +855,7 @@ fn tab(
             })
             .child(
                 div()
-                    .id(("tabset-close", ix))
+                    .id(close_id)
                     .test_support()
                     .flex_shrink_0()
                     .size(px(16.0))
@@ -866,38 +877,42 @@ fn tab(
                     ),
             );
     }
-    tab.into_any_element()
+    tab
 }
 
-impl RenderOnce for TabSet {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self {
-            id,
-            palette: p,
-            tabs,
-            selected,
-            placement,
-            style,
-            close_icon,
-            even,
-            fill,
-            leading,
-            trailing,
-            content,
-            on_change,
-            on_close,
-        } = self;
-        let vertical = placement.vertical();
-        let axes = Axes::new(placement);
-        let bar = style.bar(p);
-        let bar = BarStyle {
-            frame: mirror_frame(bar.frame, placement),
-            ..bar
-        };
-        let indicator = style.indicator(p);
-        let band = style.band(p, placement);
-        let count = tabs.len();
-        let selected = (selected < count).then_some(selected);
+/// 一排会滚动的页签，连同垫在它背后、画在它上面的那几层。
+///
+/// 只管页签。页签行上别的东西（行首行尾的控件、投放区）由用的人自己排，
+/// [`Self::under`] 和 [`Self::front`] 交出来的那几层要盖住整个页签行：色带和贴边的选中标记
+/// 是从页签行挨着内容的那条边量起的。
+pub(crate) struct TabStrip {
+    id: ElementId,
+    scroll: ScrollHandle,
+    slider: Rc<RefCell<Slider>>,
+    labels: Option<LabelSlots>,
+    axes: Axes,
+    gap: Pixels,
+    anchor: BarAnchor,
+    indicator: Option<Indicator>,
+    band: Option<Band>,
+    count: usize,
+    selected: Option<usize>,
+}
+
+impl TabStrip {
+    /// `selected` 是当前页在页签里的序号；哪页都没选是 `None`。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        id: ElementId,
+        window: &mut Window,
+        cx: &mut App,
+        placement: TabPlacement,
+        bar: &BarStyle,
+        indicator: Option<Indicator>,
+        band: Option<Band>,
+        count: usize,
+        selected: Option<usize>,
+    ) -> Self {
         let scroll = window
             .use_keyed_state((id.clone(), "scroll"), cx, |_, _| ScrollHandle::new())
             .read(cx)
@@ -922,44 +937,61 @@ impl RenderOnce for TabSet {
             labels.borrow_mut().clear();
             labels.borrow_mut().resize(count, None);
         }
+        Self {
+            id,
+            scroll,
+            slider,
+            labels,
+            axes: Axes::new(placement),
+            gap: bar.gap,
+            anchor: bar.anchor,
+            indicator,
+            band,
+            count,
+            selected,
+        }
+    }
 
-        let mut strip = div()
-            .id("tabset-strip")
+    pub(crate) fn labels(&self) -> Option<LabelSlots> {
+        self.labels.clone()
+    }
+
+    /// 装页签的滚动框。`tabs` 是每个页签连同它的格位。
+    pub(crate) fn strip(&self, tabs: Vec<AnyElement>, even: bool) -> Stateful<Div> {
+        let vertical = self.axes.vertical;
+        let anchor = self.anchor;
+        let edge_last = self.axes.edge_last;
+        div()
+            .id((self.id.clone(), "strip"))
             .flex()
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .gap(bar.gap)
+            .gap(self.gap)
             .map(|strip| match vertical {
                 true => strip.flex_col().w_full().overflow_y_scroll(),
                 false => strip.flex_row().h_full().overflow_x_scroll(),
             })
             .scrollbar_width(px(0.0))
-            .track_scroll(&scroll)
-            .map(|strip| match (vertical, bar.anchor) {
+            .track_scroll(&self.scroll)
+            .map(|strip| match (vertical, anchor) {
                 (false, BarAnchor::Center) => strip.items_center(),
                 (false, BarAnchor::Edge) => strip.items_end(),
                 (true, BarAnchor::Center) => strip.items_stretch(),
-                (true, BarAnchor::Edge) if axes.edge_last => strip.items_end(),
+                (true, BarAnchor::Edge) if edge_last => strip.items_end(),
                 (true, BarAnchor::Edge) => strip.items_start(),
-            });
-        for (ix, item) in tabs.into_iter().enumerate() {
-            let look = mirror(style.tab(p, placement), placement);
-            let close = item
-                .closable
-                .then(|| on_close.clone())
-                .flatten()
-                .map(|on_close| (close_icon.clone(), on_close));
-            strip = strip.child(
+            })
+            .children(tabs.into_iter().map(|tab| {
                 div()
                     // 竖着排的格位占满页签行的宽度，页签在里头按页签行的对齐方式靠边。
                     .when(vertical, |slot| {
-                        slot.w_full().flex().flex_row().map(|slot| {
-                            match (bar.anchor, axes.edge_last) {
+                        slot.w_full()
+                            .flex()
+                            .flex_row()
+                            .map(|slot| match (anchor, edge_last) {
                                 (BarAnchor::Edge, true) => slot.justify_end(),
                                 (BarAnchor::Edge, false) => slot.justify_start(),
                                 (BarAnchor::Center, _) => slot,
-                            }
-                        })
+                            })
                     })
                     .when(even, |slot| slot.flex_1().min_w(px(0.0)).min_h(px(0.0)))
                     // 放不下时先收缩、标题截断，收到最窄才滚动；竖着排的页签厚薄不随标题变。
@@ -967,32 +999,49 @@ impl RenderOnce for TabSet {
                         true => slot.flex_shrink_0(),
                         false => slot.min_w(px(TAB_MIN_WIDTH)),
                     })
-                    .child(tab(
-                        ix,
-                        item,
-                        Some(ix) == selected,
-                        &look,
-                        vertical,
-                        on_change.clone(),
-                        close,
-                        labels.clone(),
-                        p,
-                    )),
-            );
-        }
+                    .child(tab)
+            }))
+    }
 
-        // 垫在页签背后的：色带，和跟页签一样大、或者贴着边的选中标记。
-        let back_mark = indicator.filter(|mark| mark.anchor != IndicatorAnchor::Label);
-        let under = (band.is_some() || back_mark.is_some()).then(|| {
-            let scroll = scroll.clone();
-            let slider = slider.clone();
+    /// 页签的视野：裁掉滚出去的，横着排的时候鼠标滚轮左右滚。占多大由用的人定。
+    pub(crate) fn viewport(&self, strip: Stateful<Div>) -> Div {
+        let vertical = self.axes.vertical;
+        let viewport = div()
+            .relative()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .map(|viewport| match vertical {
+                true => viewport.w_full(),
+                false => viewport.h_full(),
+            })
+            .overflow_hidden()
+            .child(strip);
+        // 鼠标滚轮只有上下，横着排的时候拿它左右滚。
+        match vertical {
+            true => viewport,
+            false => viewport
+                .child(ScrollableMask::vertical_wheel(&self.scroll).id((self.id.clone(), "wheel"))),
+        }
+    }
+
+    /// 垫在页签背后的：色带，和跟页签一样大、或者贴着边的选中标记。
+    /// 换了页，选中标记先把当前页滚进视野，再从上一帧的位置滑过去。
+    pub(crate) fn under(&self) -> Option<AnyElement> {
+        let indicator = self
+            .indicator
+            .filter(|mark| mark.anchor != IndicatorAnchor::Label);
+        (self.band.is_some() || indicator.is_some()).then(|| {
+            let scroll = self.scroll.clone();
+            let slider = Rc::clone(&self.slider);
+            let band = self.band;
+            let (axes, count, selected) = (self.axes, self.count, self.selected);
             canvas(
                 |bar, _, _| bar,
                 move |_, bar, window, _| {
                     if let Some(band) = band {
                         paint_band(window, &scroll, bar, band, axes, count, selected);
                     }
-                    if let Some(indicator) = back_mark {
+                    if let Some(indicator) = indicator {
                         let place = {
                             let scroll = scroll.clone();
                             move || {
@@ -1009,10 +1058,16 @@ impl RenderOnce for TabSet {
             .top_0()
             .left_0()
             .size_full()
-        });
-        // 画在页签上面一层：色带要的当前页的脚，和贴着标题的选中标记。
-        let foot_layer = band.filter(|band| band.fillet.is_some()).map(|band| {
-            let scroll = scroll.clone();
+            .into_any_element()
+        })
+    }
+
+    /// 画在页签上面一层的：当前页的脚，贴着标题的选中标记。
+    pub(crate) fn front(&self) -> Vec<AnyElement> {
+        let foot = self.band.filter(|band| band.fillet.is_some()).map(|band| {
+            let scroll = self.scroll.clone();
+            let selected = self.selected;
+            let (axes, count) = (self.axes, self.count);
             canvas(
                 |bar, _, _| bar,
                 move |_, bar, window, _| {
@@ -1031,11 +1086,14 @@ impl RenderOnce for TabSet {
             .top_0()
             .left_0()
             .size_full()
+            .into_any_element()
         });
-        let mark_layer = match (indicator, labels) {
+        let mark = match (self.indicator, &self.labels) {
             (Some(indicator), Some(labels)) if indicator.anchor == IndicatorAnchor::Label => {
-                let scroll = scroll.clone();
-                let slider = slider.clone();
+                let scroll = self.scroll.clone();
+                let slider = Rc::clone(&self.slider);
+                let labels = labels.clone();
+                let (axes, selected) = (self.axes, self.selected);
                 Some(
                     canvas(
                         |bar, _, _| bar,
@@ -1055,40 +1113,102 @@ impl RenderOnce for TabSet {
                     .absolute()
                     .top_0()
                     .left_0()
-                    .size_full(),
+                    .size_full()
+                    .into_any_element(),
                 )
             }
             _ => None,
         };
-        let front = foot_layer.into_iter().chain(mark_layer).collect::<Vec<_>>();
+        foot.into_iter().chain(mark).collect()
+    }
+}
 
-        let viewport = div()
-            .relative()
-            .flex_1()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .map(|viewport| match vertical {
-                true => viewport.w_full(),
-                false => viewport.h_full(),
-            })
-            .overflow_hidden()
-            .child(strip);
-        // 鼠标滚轮只有上下，横着排的时候拿它左右滚。
-        let viewport = match vertical {
-            true => viewport,
-            false => {
-                viewport.child(ScrollableMask::vertical_wheel(&scroll).id((id.clone(), "wheel")))
-            }
+/// 页签行挨着内容的那条边上的细线。
+pub(crate) fn bar_line(placement: TabPlacement, color: Rgba) -> Div {
+    match placement {
+        TabPlacement::Top => div().absolute().left_0().right_0().bottom_0().h(px(1.0)),
+        TabPlacement::Bottom => div().absolute().left_0().right_0().top_0().h(px(1.0)),
+        TabPlacement::Left => div().absolute().top_0().bottom_0().right_0().w(px(1.0)),
+        TabPlacement::Right => div().absolute().top_0().bottom_0().left_0().w(px(1.0)),
+    }
+    .bg(color)
+}
+
+impl RenderOnce for TabSet {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            id,
+            palette: p,
+            tabs,
+            selected,
+            placement,
+            style,
+            close_icon,
+            even,
+            fill,
+            leading,
+            trailing,
+            content,
+            on_change,
+            on_close,
+        } = self;
+        let vertical = placement.vertical();
+        let bar = style.bar(p);
+        let bar = BarStyle {
+            frame: mirror_frame(bar.frame, placement),
+            ..bar
         };
-        let line = bar.border.map(|color| {
-            match placement {
-                TabPlacement::Top => div().absolute().left_0().right_0().bottom_0().h(px(1.0)),
-                TabPlacement::Bottom => div().absolute().left_0().right_0().top_0().h(px(1.0)),
-                TabPlacement::Left => div().absolute().top_0().bottom_0().right_0().w(px(1.0)),
-                TabPlacement::Right => div().absolute().top_0().bottom_0().left_0().w(px(1.0)),
-            }
-            .bg(color)
-        });
+        let indicator = style.indicator(p);
+        let band = style.band(p, placement);
+        let count = tabs.len();
+        let selected = (selected < count).then_some(selected);
+        let strip = TabStrip::new(
+            id.clone(),
+            window,
+            cx,
+            placement,
+            &bar,
+            indicator,
+            band,
+            count,
+            selected,
+        );
+        let items = tabs
+            .into_iter()
+            .enumerate()
+            .map(|(ix, item)| {
+                let look = mirror(style.tab(p, placement), placement);
+                let close = item
+                    .closable
+                    .then(|| on_close.clone())
+                    .flatten()
+                    .map(|on_close| (close_icon.clone(), on_close));
+                tab(
+                    ix,
+                    (("tabset-tab", ix).into(), ("tabset-close", ix).into()),
+                    TabContent {
+                        label: item.label.into_any_element(),
+                        icon: item.icon,
+                        badge: item.badge,
+                        prefix: item.prefix,
+                        suffix: item.suffix,
+                    },
+                    Some(ix) == selected,
+                    item.disabled,
+                    &look,
+                    vertical,
+                    on_change.clone(),
+                    close,
+                    strip.labels(),
+                    p,
+                )
+                .into_any_element()
+            })
+            .collect();
+        let under = strip.under();
+        let front = strip.front();
+        let viewport = strip.viewport(strip.strip(items, even)).flex_1();
+        let line = bar.border.map(|color| bar_line(placement, color));
         let bar = Tabs::new((id.clone(), "bar"))
             .axis(match vertical {
                 true => Axis::Vertical,

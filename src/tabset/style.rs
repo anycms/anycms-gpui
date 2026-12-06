@@ -153,6 +153,11 @@ pub enum TabVariant {
     Raised,
 }
 
+/// 不可点的页签上的字和图标：比没选中的（`text_muted`）淡一大截，一眼看得出点不动。
+pub(crate) fn disabled_ink(p: Palette) -> Rgba {
+    Palette::tint(p.text_faint, 0.5)
+}
+
 fn transparent() -> Rgba {
     Rgba {
         r: 0.0,
@@ -354,7 +359,7 @@ impl TabVariant {
     /// 页签在上（或者镜像一下在下）的样子。
     fn top_tab(&self, p: Palette) -> TabLook {
         let text = || StyleRefinement::default().text_sm();
-        let faint = || StyleRefinement::default().text_color(p.text_faint);
+        let faint = || StyleRefinement::default().text_color(disabled_ink(p));
         let lift = || {
             StyleRefinement::default()
                 .bg(p.button_hover_bg)
@@ -429,7 +434,7 @@ impl TabVariant {
     /// 页签在左（或者镜像一下在右）的样子。
     fn side_tab(&self, p: Palette) -> TabLook {
         let text = || StyleRefinement::default().text_sm();
-        let faint = || StyleRefinement::default().text_color(p.text_faint);
+        let faint = || StyleRefinement::default().text_color(disabled_ink(p));
         let lift = || {
             StyleRefinement::default()
                 .bg(p.button_hover_bg)

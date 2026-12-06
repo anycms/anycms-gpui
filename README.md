@@ -290,6 +290,17 @@ div().size_full().child(portal.view())
 - **查询和改动**：`find`（按名字或面板找容器）、`group_of`、`region_of`、`panels`、`group_panels`、`active_panel`；`move_panel`、`remove_panel`、`select_panel`、`set_split_sizes`；`zoom_in`、`zoom_out` 把一组放大到占满；`set_locked` 锁住不许拖动。没包到的直接读 `read(cx)` 拿到的 `DockArea`。
 - **存取**：`dump(cx)` 写出排布，`load(state, window, cx)` 按它重建，面板靠 `register_panel` 登记的构造函数建；认不出的面板留一块写着自己名字的空面板，下次存盘原样写回去。`on_layout_changed` 在每次改动后通知，存盘的话自己攒一攒。
 - **外观**：`set_palette` 换颜色，`set_options` 配 `PortalOptions`——要不要关闭按钮、放大按钮、停靠区的收起 / 展开按钮，以及页签行上的图标 `PortalIcons`（默认是 gpui-kit 自带的那套，每个都可以换成自己的 svg 路径）。面板自己的按钮放在 `PortalPanel::toolbar` 里，排在页签行的末尾。
+- **页签行的样式**：和[页签组](#页签组)共用一套 `TabStyle`。`PortalOptions::tab_style` 传内置的 `TabVariant`，或者自己实现的样式；默认是 `TabVariant::Raised`。内容框跟着样式的 `frame` 走。页签多了先收缩、标题截断，再放不下就顺着滚，换了页当前页自己滚进视野。
+
+```rust
+use std::rc::Rc;
+
+let options = PortalOptions {
+    tab_style: Rc::new(TabVariant::Pill),
+    ..PortalOptions::default()
+};
+portal.set_options(options, cx);
+```
 - **名字跟着容器走**：面板被全拖走、分割只剩一格被并掉、排布被整体换掉，或者排布是从存盘恢复的，`PortalGroup::Named` 就找不到了，这时按面板找。
 - 面板拖出窗口变成独立窗口还没做。
 

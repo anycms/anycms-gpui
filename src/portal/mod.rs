@@ -74,6 +74,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    fmt,
     rc::Rc,
     sync::Arc,
 };
@@ -84,6 +85,7 @@ use gpui_kit::base::dock::{
 use gpui_kit::{App, AppContext as _, Entity, IntoElement, SharedString, Subscription, Window, px};
 
 use crate::palette::Palette;
+use crate::tabset::style::{TabStyle, TabVariant};
 
 use panel::PortalPanelHandle;
 use skin::PortalSkin;
@@ -102,13 +104,11 @@ pub use layout::{
 };
 pub use panel::{PortalPanel, PortalPanelView};
 
-/// 页签行多高。
-pub const PORTAL_TAB_HEIGHT: f32 = 28.0;
 /// 页签行上按钮的边长。
 pub const PORTAL_CONTROL: f32 = 18.0;
 
-/// 页签行上有哪些控件。
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// 页签行长什么样、有哪些控件。
+#[derive(Clone)]
 pub struct PortalOptions {
     /// 当前页签上显示关闭按钮。
     pub close_buttons: bool,
@@ -119,6 +119,8 @@ pub struct PortalOptions {
     pub dock_buttons: bool,
     /// 页签行上的图标。
     pub icons: PortalIcons,
+    /// 页签行的样子：内置的 [`TabVariant`]，或者自己实现的 [`TabStyle`]，和页签组用的是同一套。
+    pub tab_style: Rc<dyn TabStyle>,
 }
 
 impl Default for PortalOptions {
@@ -128,7 +130,26 @@ impl Default for PortalOptions {
             zoom_buttons: true,
             dock_buttons: true,
             icons: PortalIcons::default(),
+            tab_style: Rc::new(TabVariant::Raised),
         }
+    }
+}
+
+impl fmt::Debug for PortalOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PortalOptions")
+            .field("close_buttons", &self.close_buttons)
+            .field("zoom_buttons", &self.zoom_buttons)
+            .field("dock_buttons", &self.dock_buttons)
+            .field("icons", &self.icons)
+            .field(
+                "tab_style",
+                &std::any::type_name_of_val(&*self.tab_style)
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or("?"),
+            )
+            .finish()
     }
 }
 
@@ -142,6 +163,19 @@ impl Default for PortalOptions {
 ///         close: "icons/x.svg".into(),
 ///         ..PortalIcons::default()
 ///     },
+///     ..PortalOptions::default()
+/// };
+/// ```
+///
+/// 页签行换一种样子：
+///
+/// ```no_run
+/// use std::rc::Rc;
+///
+/// use anycms_gpui::{PortalOptions, TabVariant};
+///
+/// let options = PortalOptions {
+///     tab_style: Rc::new(TabVariant::Pill),
 ///     ..PortalOptions::default()
 /// };
 /// ```

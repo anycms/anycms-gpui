@@ -160,6 +160,8 @@ struct Shared {
     /// 中间那几页，按页签的顺序。
     pages: RefCell<Vec<Entity<Page>>>,
     notes: RefCell<u32>,
+    /// portal 的页签行现在是哪种样式。
+    tab_style: RefCell<TabVariant>,
 }
 
 impl Shared {
@@ -1740,16 +1742,24 @@ impl Page {
         let portal = self.shared.portal.clone();
         let state = describe(&portal, cx);
 
-        let add_note = |to: PortalTarget| {
+        let add_notes = |to: PortalTarget, count: u32| {
             cx.listener(move |this, _: &ClickEvent, window, cx| {
-                let n = {
-                    let mut notes = this.shared.notes.borrow_mut();
-                    *notes += 1;
-                    *notes
-                };
-                let page = cx.new(|cx| Page::new(Kind::Note(n), Rc::clone(&this.shared), cx));
-                this.shared.portal.add_panel(page, to.clone(), window, cx);
-                this.shared.note(format!("加了一块面板（第 {n} 块）"), cx);
+                let n = add_notes(&this.shared, &to, count, window, cx);
+                this.shared.note(
+                    format!("往 {to:?} 加了 {count} 块面板，最后一块是第 {n} 块"),
+                    cx,
+                );
+            })
+        };
+        let view = cx.entity();
+        let on_style = move |variant: TabVariant, _: &mut Window, cx: &mut App| {
+            view.update(cx, |this, cx| {
+                *this.shared.tab_style.borrow_mut() = variant;
+                let mut options = this.shared.portal.options();
+                options.tab_style = Rc::new(variant);
+                this.shared.portal.set_options(options, cx);
+                this.shared.note("换了 portal 页签行的样式", cx);
+                cx.notify();
             })
         };
 
@@ -1764,22 +1774,54 @@ impl Page {
                 "· 拖页签到另一组的内容上，并进去；拖到内容区的四边，在那一侧新开一组。\n· 拖页签行后面的空处，接在那一组的最后。\n· 拖分割条调大小，拖停靠区的边调它的宽窄。\n· 页签行尾的按钮放大这一组、关掉当前页。".into(),
             ))
             .child(para(p, "排布用代码写：PortalLayout::row() / column() / tabs() 任意嵌套，child_sized 固定大小，key 起名字；之后用 PortalTarget 往 region、group 或 beside 落。".into()))
+            .child(para(
+                p,
+                "· 页签多了放不下时先收缩、标题截断，再放不下就顺着滚，鼠标滚轮左右滚；换了页，当前页自己滚进视野。".into(),
+            ))
+            .child(para(
+                p,
+                "· 页签行的样子和页签组共用一套 TabStyle：PortalOptions 里的 tab_style 传内置的 TabVariant，或者自己写的样式。默认是 Raised。".into(),
+            ))
             .child(div().text_sm().text_color(p.text_muted).child(state))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(div().text_sm().text_color(p.text_muted).child("页签行的样式"))
+                    .child(segmented(
+                        p,
+                        "portal-tab-style",
+                        vec![
+                            (TabVariant::Underline, "Underline".into()),
+                            (TabVariant::Pill, "Pill".into()),
+                            (TabVariant::Tint, "Tint".into()),
+                            (TabVariant::Card, "Card".into()),
+                            (TabVariant::Raised, "Raised".into()),
+                        ],
+                        Some(*self.shared.tab_style.borrow()),
+                        on_style,
+                    )),
+            )
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(px(8.0))
                     .child(button(p, "p-to-nav", "往导航那组加一页", false, {
-                        let add = add_note(PortalTarget::group("nav"));
+                        let add = add_notes(PortalTarget::group("nav"), 1);
+                        move |event, window, cx| add(event, window, cx)
+                    }))
+                    .child(button(p, "p-crowd", "往导航那组加十页", false, {
+                        let add = add_notes(PortalTarget::group("nav"), 10);
                         move |event, window, cx| add(event, window, cx)
                     }))
                     .child(button(p, "p-beside", "在页面组右边新开一组", false, {
-                        let add = add_note(PortalTarget::beside("pages", Placement::Right).sized(240.0));
+                        let add = add_notes(PortalTarget::beside("pages", Placement::Right).sized(240.0), 1);
                         move |event, window, cx| add(event, window, cx)
                     }))
                     .child(button(p, "p-to-bottom", "放进底下的停靠区", false, {
-                        let add = add_note(PortalTarget::region(DockPlacement::Bottom));
+                        let add = add_notes(PortalTarget::region(DockPlacement::Bottom), 1);
                         move |event, window, cx| add(event, window, cx)
                     }))
                     .child(button(p, "p-toggle-left", "收起 / 展开左边停靠区", false, {
@@ -1799,6 +1841,27 @@ impl Page {
             )
             .into_any_element()
     }
+}
+
+/// 往 `to` 加 `count` 块新面板，最后加的那块成为当前页。返回最后一块的编号。
+fn add_notes(
+    shared: &Rc<Shared>,
+    to: &PortalTarget,
+    count: u32,
+    window: &mut Window,
+    cx: &mut App,
+) -> u32 {
+    let mut n = 0;
+    for _ in 0..count {
+        n = {
+            let mut notes = shared.notes.borrow_mut();
+            *notes += 1;
+            *notes
+        };
+        let page = cx.new(|cx| Page::new(Kind::Note(n), Rc::clone(shared), cx));
+        shared.portal.add_panel(page, to.clone(), window, cx);
+    }
+    n
 }
 
 /// 现在的排布，写成一行。
@@ -1939,6 +2002,7 @@ impl Gallery {
             log_page: RefCell::new(None),
             pages: RefCell::new(Vec::new()),
             notes: RefCell::new(0),
+            tab_style: RefCell::new(TabVariant::Raised),
         });
         *shared.nav.borrow_mut() = Some(cx.new(|cx| Page::new(Kind::Nav, Rc::clone(&shared), cx)));
         *shared.log_page.borrow_mut() =
@@ -1959,13 +2023,21 @@ impl Gallery {
         if args.iter().any(|arg| arg == "split") {
             install_split(&shared, window, cx);
         }
-        // 命令行上跟一个页名，就一打开停在那一页。
-        let wanted = args.first().map(String::as_str);
+        // `just gallery crowded`：一打开就塞满页签，看页签多了怎么滚。
+        if args.iter().any(|arg| arg == "crowded") {
+            for (to, count) in [
+                (PortalTarget::group("nav"), 10),
+                (PortalTarget::group("pages"), 6),
+            ] {
+                add_notes(&shared, &to, count, window, cx);
+            }
+        }
+        // 命令行的参数里有页名，就一打开停在那一页；`just gallery tabset light` 也认得。
         if let Some(page) = shared
             .pages
             .borrow()
             .iter()
-            .find(|page| wanted == Some(page.read(cx).kind.name()))
+            .find(|page| args.iter().any(|arg| arg == page.read(cx).kind.name()))
             .cloned()
         {
             shared.portal.select_panel(&page, window, cx);
@@ -2027,6 +2099,8 @@ fn main() {
         .with_assets(GalleryAssets)
         .run(|cx| {
             gpui_kit::init(cx);
+            // macOS 上关掉窗口默认还留在 Dock 里；示例就一扇窗，关了就退。
+            cx.set_quit_mode(gpui_kit::QuitMode::LastWindowClosed);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
                     origin: point(px(120.0), px(80.0)),
