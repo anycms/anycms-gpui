@@ -32,3 +32,7 @@ ci: fmt clippy test
 # 把当前版本发到 crates.io，参数原样传给 cargo publish；先演练一遍：just publish --dry-run
 publish *args:
     cargo publish --registry crates-io {{args}}
+
+# 用 cargo-release 发新版：改版本号、提交、打 v 标签、发到 crates.io、推送。参数原样传给它；先演练：just release patch --dry-run
+release level *args:
+    cargo release {{level}} --registry crates-io {{args}}
