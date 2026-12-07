@@ -31,8 +31,8 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement, ParentElement, Render,
     RenderOnce, Rgba, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled as _, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point,
-    px, rgb, size, transparent_black,
+    Styled as _, Subscription, TaskExt as _, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    div, point, px, rgb, size, transparent_black,
 };
 
 /// 深色的一套。
@@ -2253,10 +2253,9 @@ fn main() {
                 window_min_size: Some(size(px(880.0), px(560.0))),
                 ..Default::default()
             };
-            if let Err(err) = gpui_kit::open_window(options, cx, |window, cx| {
+            gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| Gallery::new(window, cx))
-            }) {
-                tracing::error!("gallery 的窗口打不开：{err}");
-            }
+            })
+            .detach_and_log_err(cx);
         });
 }

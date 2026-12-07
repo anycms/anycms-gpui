@@ -19,10 +19,10 @@ print_stdout = "warn"
 print_stderr = "warn"
 
 [dependencies]
-gpui-kit = "0.12.0"
+gpui-kit = "0.13.0"
 # 色盘的色相环位图；和 gpui-kit 用的同一个 image 大版本。
 image = { version = "0.25.10", default-features = false }
 tracing = "0.1.44"
 
 [dev-dependencies]
-gpui-kit = { version = "0.12.0", features = ["test-support"] }
+gpui-kit = { version = "0.13.0", features = ["test-support"] }

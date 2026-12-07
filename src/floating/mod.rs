@@ -131,17 +131,31 @@ impl FloatablePanel {
                 });
                 cx.new(|cx| view(cx))
             });
-            match opened {
-                Ok((handle, _view)) => {
-                    panel.set_window(Some(handle));
-                    on_event(FloatingEvent::Opened, cx);
-                }
-                Err(err) => {
-                    panel.set_window(None);
-                    tracing::error!("打开「{}」窗口失败：{err}", window.title);
-                    on_event(FloatingEvent::Failed(err.to_string()), cx);
-                }
-            }
+            // 开窗是异步的：窗口真正开出来之后再来记句柄、报事件。
+            cx.spawn(async move |cx| {
+                let opened = opened.await;
+                cx.update(|cx| {
+                    // 窗口开出来之前被收回了：立刻关掉，当作没开过。
+                    if panel.state.borrow().opening != Some(ticket) {
+                        if let Ok((handle, _)) = opened {
+                            let _ = handle.update(cx, |_, window, _| window.remove_window());
+                        }
+                        return;
+                    }
+                    match opened {
+                        Ok((handle, _view)) => {
+                            panel.set_window(Some(handle));
+                            on_event(FloatingEvent::Opened, cx);
+                        }
+                        Err(err) => {
+                            panel.set_window(None);
+                            tracing::error!("打开「{}」窗口失败：{err}", window.title);
+                            on_event(FloatingEvent::Failed(err.to_string()), cx);
+                        }
+                    }
+                });
+            })
+            .detach();
         });
     }
 
