@@ -28,3 +28,7 @@ fmt:
 
 # 按顺序过一遍：格式、clippy、测试
 ci: fmt clippy test
+
+# 把当前版本发到 crates.io，参数原样传给 cargo publish；先演练一遍：just publish --dry-run
+publish *args:
+    cargo publish --registry crates-io {{args}}
