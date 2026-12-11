@@ -24,7 +24,7 @@ pub use color_wheel::{
 pub use number::{
     NumberField, axis_color, clamp_to_step, number_field, parse_field_value, resolve_field_value,
 };
-pub use segmented::{segmented, segmented_index, segmented_prefixed};
+pub use segmented::{Segmented, segmented, segmented_index, segmented_prefixed};
 pub use select::{SelectField, select_field};
 pub use slider::{SliderField, slider_field};
 pub use text::{TextField, secret_field, text_field};

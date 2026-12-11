@@ -642,7 +642,7 @@ fn palette() -> Palette {
         border_strong: rgb(0xc3c9d4),
         text_primary: text,
         text_muted: muted,
-        text_faint: rgb(0x8d96a5),
+        text_faint: rgb(0x6b7482),
         accent_bg: rgb(0x2563eb),
         accent_hover_bg: rgb(0x1d4ed8),
         accent_text: rgb(0xffffff),

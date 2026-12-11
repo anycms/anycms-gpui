@@ -23,43 +23,7 @@ fn tint_keeps_the_color_and_scales_alpha() {
 fn kit_theme_takes_its_colours_from_the_palette() {
     let cx = gpui_kit::TestAppContext::single();
     cx.update(gpui_kit::init);
-    let palette = Palette {
-        dark: true,
-        app_bg: rgb(0x111318),
-        sidebar_bg: rgb(0x171a21),
-        panel_bg: rgb(0x1c2028),
-        row_bg: rgb(0x232833),
-        field_bg: rgb(0x14171d),
-        border: rgb(0x2d3340),
-        border_strong: rgb(0x3d4554),
-        text_primary: rgb(0xf3f5f8),
-        text_muted: rgb(0x9aa4b4),
-        text_faint: rgb(0x6b7687),
-        accent_bg: rgb(0x2c70e6),
-        accent_hover_bg: rgb(0x2563eb),
-        accent_text: rgb(0xffffff),
-        button_bg: rgb(0x232833),
-        button_hover_bg: rgb(0x323948),
-        button_active_bg: rgb(0x323948),
-        ok: rgb(0x22c55e),
-        warn: rgb(0xf59e0b),
-        danger: rgb(0xef4444),
-        ok_fill: rgb(0x157038),
-        danger_fill: rgb(0xcb3b3b),
-        stage_bg: rgb(0x0d0f14),
-        scrim_bg: rgb(0x0000008c),
-        toast_bg: rgb(0x27303f),
-        hud_bg: rgb(0x0b0e14e6),
-        hud_text: rgb(0xffffff),
-        log_bg: rgb(0x14171d),
-        r_sm: px(4.0),
-        r_md: px(6.0),
-        r_lg: px(10.0),
-        gap_sm: px(6.0),
-        gap_md: px(12.0),
-        gap_lg: px(20.0),
-        page_pad: px(20.0),
-    };
+    let palette = test_palette(true);
     cx.update(|cx| apply_kit_theme(palette, cx));
     cx.update(|cx| {
         use gpui_kit::component::theme::Theme;
@@ -85,6 +49,33 @@ fn kit_theme_takes_its_colours_from_the_palette() {
         assert!(!theme.is_dark());
         assert_eq!(hex(theme.background.into()), 0xf4f5f7);
     });
+}
+
+/// 参考色板的淡字和次要字对各自的面板底都要过 WCAG AA 小字的线（4.5）。
+/// 这就是 [`Palette::text_faint`] 文档里写的合同；哪天参考值挪了，这条先红。
+#[test]
+fn reference_faint_and_muted_text_meet_contrast_on_the_panel() {
+    for dark in [true, false] {
+        let p = test_palette(dark);
+        let which = match dark {
+            true => "深色",
+            false => "浅色",
+        };
+        assert!(
+            Palette::contrast(p.text_faint, p.panel_bg) >= 4.5,
+            "{which}的 text_faint 对 panel_bg 要过 4.5"
+        );
+        assert!(
+            Palette::contrast(p.text_muted, p.panel_bg) >= 4.5,
+            "{which}的 text_muted 对 panel_bg 要过 4.5"
+        );
+        // 「淡」还是比「次要」淡：层级不能倒。
+        assert!(
+            Palette::contrast(p.text_faint, p.panel_bg)
+                < Palette::contrast(p.text_muted, p.panel_bg),
+            "{which}的 text_faint 得比 text_muted 更淡"
+        );
+    }
 }
 
 #[test]

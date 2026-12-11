@@ -70,8 +70,8 @@ pub mod tabset;
 pub use fields::{
     COLOR_WHEEL_RING, COLOR_WHEEL_SIZE, COLOR_WHEEL_SQUARE, ColorField, ColorWheel, ColorWheelHit,
     ColorWheelZone, DIAL_SIZE, FIELD_GAP, FIELD_HEIGHT, FIELD_LABEL_WIDTH, FIELD_NUMBER_WIDTH,
-    IconOption, NumberField, SelectField, SliderField, TextField, angle_field, axis_color,
-    clamp_to_step, color_field, color_wheel, color_wheel_color, color_wheel_drag_hit,
+    IconOption, NumberField, Segmented, SelectField, SliderField, TextField, angle_field,
+    axis_color, clamp_to_step, color_field, color_wheel, color_wheel_color, color_wheel_drag_hit,
     color_wheel_hit, dial_angle, field_label, field_row, format_hex_color, hsv_to_rgb, icon_choice,
     number_field, parse_field_value, parse_hex_color, resolve_field_value, rgb_to_hsv,
     secret_field, segmented, segmented_index, segmented_prefixed, select_field, slider_field,

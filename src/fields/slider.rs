@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 
 use super::number::{clamp_to_step, format_field_value, parse_field_value};
-use super::{FIELD_NUMBER_WIDTH, field_row};
+use super::{FIELD_NUMBER_WIDTH, field_row, part};
 use crate::palette::Palette;
 
 pub type SliderHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
@@ -34,6 +34,7 @@ pub struct SliderField {
     suffix: Option<SharedString>,
     disabled: bool,
     bare: bool,
+    sync_while_focused: bool,
     on_change: SliderHandler,
 }
 
@@ -61,6 +62,7 @@ pub fn slider_field(
         suffix,
         disabled: false,
         bare: false,
+        sync_while_focused: false,
         on_change: Rc::new(on_change),
     }
 }
@@ -69,6 +71,14 @@ impl SliderField {
     /// 置灰并不响应；数值照旧显示。
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// 输入框带着焦点时，外部改了值也写进来。默认关着：打字的时候外部写进来的值会把
+    /// 没敲完的字盖掉、把光标挪走。要撤销、联动、远程同步这类面板外的改动即时反映到
+    /// 正编辑的框里，就打开。
+    pub fn sync_while_focused(mut self, sync: bool) -> Self {
+        self.sync_while_focused = sync;
         self
     }
 
@@ -143,7 +153,8 @@ impl RenderOnce for SliderField {
         input.update(cx, |input, cx| {
             let current = input.value();
             let wanted = SharedString::from(format_field_value(value, step));
-            if current != wanted && !input.focus_handle(cx).is_focused(window) {
+            let focused = input.focus_handle(cx).is_focused(window);
+            if current != wanted && (!focused || self.sync_while_focused) {
                 input.set_value(wanted, window, cx);
             }
         });
@@ -170,6 +181,7 @@ impl RenderOnce for SliderField {
             )
             .child(
                 Input::new(&input)
+                    .id(ElementId::Name(part(&self.id.clone(), "-input")))
                     .with_size(Size::Small)
                     .w(px(FIELD_NUMBER_WIDTH))
                     .flex_shrink_0()

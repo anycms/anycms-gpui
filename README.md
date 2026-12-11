@@ -131,7 +131,7 @@ impl Render for Inspector {
 | 分节 | `.badge("3")`、`.icon(path)`、`.tool(icon, 提示, on_click)` | 标题行上的计数、图标、按钮；点按钮不会连标题行一起触发 |
 | 分节 | `.nested()`、`.child(element)` | 上一节底下的子分节；正文最前面的一块任意内容 |
 | 行 | `.hint("…")` | 名称下面一行小字 |
-| 行 | `.reset(改过没有, on_reset)` | 行尾的「恢复默认值」：改过一直显示，没改过要悬停才出来，位置一直留着 |
+| 行 | `.reset(改过没有, on_reset)`、`.reset_with_tip(改过没有, 提示, on_reset)` | 行尾的「恢复默认值」：改过一直显示，没改过要悬停才出来，位置一直留着。`reset` 的提示是写死的中文，界面不是中文的用 `reset_with_tip` 自己给 |
 | 行 | `.tool(icon, 提示, on_click)` | 行尾别的图标按钮，悬停才出来 |
 | 行 | `.stacked()`、`.inline()` | 这一行单独换排法 |
 | 行 | `.indent(1)`、`.leading(element)`、`.dimmed()`、`.child(element)` | 缩进的子属性；名称前面的勾选框、眼睛；整行淡下去；行后面接一块内容或一条分割线（`separator`） |
@@ -153,7 +153,7 @@ impl Render for Inspector {
 | 滑杆 | `slider_field` | 滑块加数值框，一行，带名称列；`disabled()` 置灰不响应 |
 | 文字框 | `text_field`、`secret_field` | 单行输入，每敲一个字报一次；掩码版本给密钥用 |
 | 下拉 | `select_field` | 名称列加下拉框，可搜索 |
-| 分段 | `segmented`、`segmented_prefixed` | 并排的几段文字，选中的一段有底色 |
+| 分段 | `segmented`、`segmented_prefixed` | 并排的几段文字，选中的一段有底色。整组在键盘上是一个停靠点：方向键挪待选段，空格或回车才确认，鼠标点哪段选哪段 |
 | 图标选项 | `icon_choice` | 一排图标按钮拼在同一个框里，选中的那个有底色；对齐、排布方向这种一目了然的选项用它，每个图标带提示 |
 | 开关 | `toggle_field` | 文字在左，开关在右 |
 | 勾选框 | `property_check` | 靠右的勾选框，给面板的行用 |

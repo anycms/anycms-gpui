@@ -34,6 +34,7 @@ pub struct NumberField {
     default: Option<f32>,
     wraps: bool,
     bare: bool,
+    sync_while_focused: bool,
     axis: Option<char>,
     on_change: NumberHandler,
 }
@@ -63,6 +64,7 @@ pub fn number_field(
         default: None,
         wraps: false,
         bare: false,
+        sync_while_focused: false,
         axis: None,
         on_change: Rc::new(on_change),
     }
@@ -90,6 +92,14 @@ impl NumberField {
     /// 名称按坐标轴上色：X 红、Y 绿、Z 蓝、W 黄，取调色板里的语义色。
     pub fn axis(mut self, axis: char) -> Self {
         self.axis = Some(axis);
+        self
+    }
+
+    /// 输入框带着焦点时，外部改了值也写进来。默认关着：打字的时候外部写进来的值会把
+    /// 没敲完的字盖掉、把光标挪走。要撤销、联动、远程同步这类面板外的改动即时反映到
+    /// 正编辑的框里，就打开。
+    pub fn sync_while_focused(mut self, sync: bool) -> Self {
+        self.sync_while_focused = sync;
         self
     }
 }
@@ -262,7 +272,8 @@ impl RenderOnce for NumberField {
         input.update(cx, |input, cx| {
             let current = input.value();
             let wanted = SharedString::from(format_field_value(value, step));
-            if current != wanted && !input.focus_handle(cx).is_focused(window) {
+            let focused = input.focus_handle(cx).is_focused(window);
+            if current != wanted && (!focused || self.sync_while_focused) {
                 input.set_value(wanted, window, cx);
             }
         });

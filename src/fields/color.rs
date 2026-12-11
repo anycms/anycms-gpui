@@ -73,6 +73,7 @@ pub struct ColorField {
     palette: Palette,
     color: Rgba,
     bare: bool,
+    sync_while_focused: bool,
     /// 给了就是点色块弹出一只色盘，弹出来的那排常用的颜色是它。
     picker: Option<Vec<Rgba>>,
     default_open: bool,
@@ -91,6 +92,7 @@ pub fn color_field(
         palette,
         color,
         bare: false,
+        sync_while_focused: false,
         picker: None,
         default_open: false,
         on_change: Rc::new(on_change),
@@ -101,6 +103,14 @@ impl ColorField {
     /// 不画自己的框：放进 `property_group`，和别的框拼成一组。
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// 输入框带着焦点时，外部改了颜色也把十六进制写进来。默认关着：打字的时候外部
+    /// 写进来的值会把没敲完的字盖掉、把光标挪走。要撤销、联动这类面板外的改动即时
+    /// 反映到正编辑的框里，就打开。
+    pub fn sync_while_focused(mut self, sync: bool) -> Self {
+        self.sync_while_focused = sync;
         self
     }
 
@@ -406,7 +416,8 @@ impl RenderOnce for ColorField {
         state.read(cx).committed.set(self.color);
         state.read(cx).input.clone().update(cx, |input, cx| {
             let wanted = SharedString::from(text.clone());
-            if input.value() != wanted && !input.focus_handle(cx).is_focused(window) {
+            let focused = input.focus_handle(cx).is_focused(window);
+            if input.value() != wanted && (!focused || self.sync_while_focused) {
                 input.set_value(wanted, window, cx);
             }
         });

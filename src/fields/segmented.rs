@@ -1,13 +1,19 @@
-//! 分段选择：并排的几段文字，选中的一段有底色。
+//! 分段选择：并排的几段文字，选中的一段有底色。整组在键盘上是一个焦点停靠点：
+//! 方向键在段间挪待选段，空格或回车确认。
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Rgba, SharedString,
-    StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px,
+    App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, RenderOnce, Rgba, Role, SharedString, StatefulInteractiveElement as _,
+    Styled, TestSupportExt as _, Window, accesskit, div, px,
 };
 
 use crate::palette::Palette;
+
+/// 分段控件交给应用的选中回调。
+pub type SegmentedHandler<V> = Rc<dyn Fn(V, &mut Window, &mut App)>;
 
 /// 选中项序号；没选中返回 `None`。
 pub fn segmented_index<V: PartialEq>(
@@ -19,13 +25,18 @@ pub fn segmented_index<V: PartialEq>(
 }
 
 /// 分段控件：选中项是中性底色加高亮文字；每一段的 id 是 `segment-0`、`segment-1`。
+///
+/// 鼠标点哪段选哪段。键盘上整组一个停靠点：Tab 进来落在选中的那一段，方向键
+/// （左右上下都行）把待选段挪到上/下一段，首尾绕回，空格或回车确认、这时才报
+/// `on_change`。方向键不直接改值——挪一下就把主题、语言改了不行。焦点是键盘给
+/// 的才在待选段上画一圈，鼠标点上去不画。
 pub fn segmented<V: Copy + PartialEq + 'static>(
     palette: Palette,
     id: impl Into<ElementId>,
     options: Vec<(V, SharedString)>,
     selected: Option<V>,
     on_change: impl Fn(V, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> Segmented<V> {
     segmented_prefixed(palette, id, "", options, selected, on_change)
 }
 
@@ -37,56 +48,174 @@ pub fn segmented_prefixed<V: Copy + PartialEq + 'static>(
     options: Vec<(V, SharedString)>,
     selected: Option<V>,
     on_change: impl Fn(V, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let on_change = Rc::new(on_change);
-    let selected_ix = segmented_index(&options, selected);
-    let mut row = div()
-        .id(id.into())
-        .test_support()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(2.0))
-        .p(px(2.0))
-        .rounded(palette.r_md)
-        .bg(palette.button_bg);
-    for (ix, (value, label)) in options.into_iter().enumerate() {
-        let is_selected = Some(ix) == selected_ix;
-        let mut segment = div()
-            .id(ElementId::Name(
-                if prefix.is_empty() {
-                    format!("segment-{ix}")
-                } else {
-                    format!("{prefix}-segment-{ix}")
+) -> Segmented<V> {
+    Segmented {
+        id: id.into(),
+        palette,
+        prefix: prefix.into(),
+        options,
+        selected,
+        on_change: Rc::new(on_change),
+    }
+}
+
+/// 分段控件的状态：整组共用的焦点，和方向键挪出来的待选段。
+struct SegmentedState {
+    focus: FocusHandle,
+    /// 待选段；组没焦点时跟着选中段走，Tab 进来从它起步。
+    pending: Rc<Cell<usize>>,
+}
+
+/// [`segmented`] 拼出来的分段控件。
+#[derive(IntoElement)]
+pub struct Segmented<V: Copy + PartialEq + 'static> {
+    id: ElementId,
+    palette: Palette,
+    prefix: SharedString,
+    options: Vec<(V, SharedString)>,
+    selected: Option<V>,
+    on_change: SegmentedHandler<V>,
+}
+
+impl<V: Copy + PartialEq + 'static> RenderOnce for Segmented<V> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            id,
+            palette: p,
+            prefix,
+            options,
+            selected,
+            on_change,
+        } = self;
+        let len = options.len();
+        let selected_ix = segmented_index(&options, selected);
+        let state = window.use_keyed_state(id.clone(), cx, |_, cx| SegmentedState {
+            focus: cx.focus_handle(),
+            pending: Rc::new(Cell::new(0)),
+        });
+        let (focus, pending) = {
+            let state = state.read(cx);
+            (state.focus.clone(), Rc::clone(&state.pending))
+        };
+        let focused = focus.is_focused(window);
+        // 不在键盘上的时候待选段跟选中段对齐：Tab 进来从选中的那段起步，段数变了也对得上。
+        if !focused {
+            pending.set(selected_ix.unwrap_or(0).min(len.saturating_sub(1)));
+        }
+        let pending_ix = pending.get().min(len.saturating_sub(1));
+        // 焦点是键盘给的才画待选框，鼠标点上去不画（`:focus-visible` 的规矩）。
+        let focus_visible = focused && window.last_input_was_keyboard();
+
+        let on_key = {
+            let on_change = Rc::clone(&on_change);
+            let options = options.clone();
+            let pending = Rc::clone(&pending);
+            move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                if len == 0 || event.keystroke.modifiers.modified() {
+                    return;
                 }
-                .into(),
-            ))
+                let step = match event.keystroke.key.as_str() {
+                    "left" | "up" => len - 1,
+                    "right" | "down" => 1,
+                    "space" | "enter" => {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        let ix = pending.get().min(len - 1);
+                        pending.set(ix);
+                        on_change(options[ix].0, window, cx);
+                        return;
+                    }
+                    _ => return,
+                };
+                cx.stop_propagation();
+                window.prevent_default();
+                pending.set((pending.get() + step) % len);
+                // 待选段挪了要重画那一圈。
+                window.refresh();
+            }
+        };
+
+        let mut row = div()
+            .id(id)
             .test_support()
-            .px(px(12.0))
-            .h(px(24.0))
+            .track_focus(&focus.clone().tab_index(0).tab_stop(true))
+            .role(Role::RadioGroup)
+            .aria_orientation(accesskit::Orientation::Horizontal)
+            .on_key_down(on_key)
             .flex()
             .flex_row()
             .items_center()
-            .rounded(palette.r_sm)
-            .text_sm()
-            .bg(if is_selected {
-                palette.button_active_bg
-            } else {
-                transparent()
-            })
-            .text_color(if is_selected {
-                palette.text_primary
-            } else {
-                palette.text_muted
-            })
-            .hover(move |s| s.bg(palette.button_hover_bg))
-            .child(label);
-        let on_change = on_change.clone();
-        segment = segment.on_click(move |_, window, cx| on_change(value, window, cx));
-        row = row.child(segment);
+            .gap(px(2.0))
+            .p(px(2.0))
+            .rounded(p.r_md)
+            .bg(p.button_bg);
+        for (ix, (value, label)) in options.into_iter().enumerate() {
+            let is_selected = Some(ix) == selected_ix;
+            let is_pending = focus_visible && ix == pending_ix;
+            let mut segment = div()
+                .id(ElementId::Name(
+                    if prefix.is_empty() {
+                        format!("segment-{ix}")
+                    } else {
+                        format!("{prefix}-segment-{ix}")
+                    }
+                    .into(),
+                ))
+                .test_support()
+                .relative()
+                .px(px(12.0))
+                .h(px(24.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .rounded(p.r_sm)
+                .text_sm()
+                .bg(if is_selected {
+                    p.button_active_bg
+                } else {
+                    transparent()
+                })
+                .text_color(if is_selected {
+                    p.text_primary
+                } else {
+                    p.text_muted
+                })
+                .role(Role::RadioButton)
+                .aria_toggled(if is_selected {
+                    accesskit::Toggled::True
+                } else {
+                    accesskit::Toggled::False
+                })
+                .hover(move |s| s.bg(p.button_hover_bg))
+                .child(label);
+            if is_pending {
+                // 待选框画在段里面的一圈：不占布局，字不挪。
+                segment = segment.child(
+                    div()
+                        .id(ElementId::Name(if prefix.is_empty() {
+                            "ring".into()
+                        } else {
+                            format!("{prefix}-ring").into()
+                        }))
+                        .test_support()
+                        .absolute()
+                        .inset_0()
+                        .rounded(p.r_sm)
+                        .border_1()
+                        .border_color(p.accent_bg),
+                );
+            }
+            let on_change = Rc::clone(&on_change);
+            let pending = Rc::clone(&pending);
+            segment = segment.on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                pending.set(ix);
+                on_change(value, window, cx);
+            });
+            row = row.child(segment);
+        }
+        // 外面包一层，免得在纵向布局里被拉满整行。
+        div().flex().flex_row().items_center().child(row)
     }
-    // 外面包一层，免得在纵向布局里被拉满整行。
-    div().flex().flex_row().items_center().child(row)
 }
 
 fn transparent() -> Rgba {

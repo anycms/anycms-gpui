@@ -1,6 +1,18 @@
-use gpui_kit::{Bounds, SharedString, point, px, rgb, size};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    App, AppContext as _, Bounds, Context, IntoElement, Render, SharedString, TestAppContext,
+    Window, div, point, px, rgb, size,
+};
 
 use super::*;
+
+/// 窗口测试用的浅色参考色板。
+fn window_palette() -> crate::palette::Palette {
+    crate::palette::test_palette(false)
+}
 
 #[test]
 fn segmented_finds_selected_index() {
@@ -194,4 +206,304 @@ fn wheel_hit_becomes_a_color() {
 #[test]
 fn hue_ring_bitmap_can_be_built() {
     assert!(color_wheel::hue_ring_image().is_some(), "色相环位图能生成");
+}
+
+/// 分段控件的一页：三段，选中第二段，选中的段记到 `picked` 里。
+struct SegPage {
+    picked: Rc<RefCell<Vec<i32>>>,
+}
+
+impl Render for SegPage {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = window_palette();
+        let picked = Rc::clone(&self.picked);
+        div().size_full().p(px(10.0)).child(segmented(
+            p,
+            "seg",
+            vec![
+                (1, SharedString::from("一")),
+                (2, SharedString::from("二")),
+                (3, SharedString::from("三")),
+            ],
+            Some(2),
+            move |value, _, _| picked.borrow_mut().push(value),
+        ))
+    }
+}
+
+fn open_seg_page(cx: &mut TestAppContext) -> (Rc<RefCell<Vec<i32>>>, gpui_kit::AnyWindowHandle) {
+    let picked = Rc::new(RefCell::new(Vec::new()));
+    let page_picked = Rc::clone(&picked);
+    let window = cx.open_window(size(px(300.0), px(80.0)), move |_, _| SegPage {
+        picked: page_picked,
+    });
+    (picked, window.into())
+}
+
+fn seg_frames(window: &mut Window, cx: &mut App) {
+    for _ in 0..4 {
+        window.render_frame(cx);
+    }
+}
+
+#[test]
+fn segments_still_commit_on_click() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let (picked, window) = open_seg_page(&mut cx);
+    cx.update_window(window, |_, window, cx| {
+        seg_frames(window, cx);
+        window.click("segment-0", cx);
+        seg_frames(window, cx);
+        assert_eq!(*picked.borrow(), [1], "点哪段选哪段，跟以前一样");
+        // 鼠标给的焦点不画待选框。
+        assert!(window.try_find("ring").is_none(), "鼠标点的焦点不画待选框");
+    })
+    .expect("渲染分段控件");
+}
+
+#[test]
+fn segmented_moves_with_arrows_and_commits_with_space() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let (picked, window) = open_seg_page(&mut cx);
+    cx.update_window(window, |_, window, cx| {
+        seg_frames(window, cx);
+        // 键盘进来（测试里用 focus_next 模拟 Tab）：整组一个停靠点，焦点是程序给的，
+        // 还不算键盘焦点，不画待选框；待选段已经跟着选中段走了。
+        window.focus_next(cx);
+        seg_frames(window, cx);
+        assert!(window.try_find("ring").is_none(), "程序给的焦点不画待选框");
+        // 一按键盘就是键盘焦点了：待选框画在选中的那段上，空格确认报的也是它。
+        window.press("right", cx);
+        seg_frames(window, cx);
+        assert!(window.try_find("ring").is_some(), "键盘一动就画待选框");
+        window.press("left", cx);
+        seg_frames(window, cx);
+        let ring = window.find("ring").bounds();
+        assert!(
+            (ring.left() - window.find("segment-1").bounds().left()).abs() <= px(1.0),
+            "待选框落回选中的那段"
+        );
+        window.press("space", cx);
+        seg_frames(window, cx);
+        assert_eq!(*picked.borrow(), [2], "空格确认待选段");
+
+        // 方向键挪待选段，先挪再确认。
+        window.press("right", cx);
+        seg_frames(window, cx);
+        assert!(window.try_find("ring").is_some(), "键盘挪动后待选框还在");
+        let ring = window.find("ring").bounds();
+        assert!(
+            (ring.left() - window.find("segment-2").bounds().left()).abs() <= px(1.0),
+            "右键挪到第三段"
+        );
+        window.press("enter", cx);
+        seg_frames(window, cx);
+        assert_eq!(*picked.borrow(), [2, 3], "回车也确认");
+
+        // 上下键同样挪。
+        window.press("up", cx);
+        seg_frames(window, cx);
+        window.press("enter", cx);
+        seg_frames(window, cx);
+        assert_eq!(*picked.borrow(), [2, 3, 2], "上键挪回第二段");
+        // 到头绕回：末段再往右绕回第一段。
+        window.press("right", cx);
+        seg_frames(window, cx);
+        window.press("right", cx);
+        seg_frames(window, cx);
+        window.press("enter", cx);
+        seg_frames(window, cx);
+        assert_eq!(*picked.borrow(), [2, 3, 2, 1], "末段往右绕回第一段");
+        let ring = window.find("ring").bounds();
+        assert!(
+            (ring.left() - window.find("segment-0").bounds().left()).abs() <= px(1.0),
+            "绕回后待选框落在第一段上"
+        );
+        // 首段往左绕回末段。
+        window.press("left", cx);
+        seg_frames(window, cx);
+        window.press("enter", cx);
+        seg_frames(window, cx);
+        assert_eq!(*picked.borrow(), [2, 3, 2, 1, 3], "首段往左绕回末段");
+
+        // 方向键自己不报值：只挪待选段，确认才报。
+        assert_eq!(picked.borrow().len(), 5, "方向键只挪待选段，不报值");
+    })
+    .expect("分段控件的键盘操作");
+}
+
+/// 一只数值框：值挂在一个 `Rc` 上，测试从外面改它，模拟面板外的改动。
+struct SyncPage {
+    value: Rc<RefCell<f32>>,
+    sync: bool,
+    committed: Rc<RefCell<Vec<f32>>>,
+}
+
+impl Render for SyncPage {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = window_palette();
+        let committed = Rc::clone(&self.committed);
+        let value = self.value.borrow();
+        div().size_full().p(px(10.0)).child(
+            number_field(p, "sync-num", "N", *value, 0.0, 100.0, 1.0, None, {
+                let committed = Rc::clone(&committed);
+                move |value, _, _| committed.borrow_mut().push(value)
+            })
+            .sync_while_focused(self.sync),
+        )
+    }
+}
+
+/// [`open_sync_page`] 交回来的东西：提交记录、窗口、外面改值的口子。
+type SyncPageHandle = (
+    Rc<RefCell<Vec<f32>>>,
+    gpui_kit::AnyWindowHandle,
+    Rc<RefCell<f32>>,
+);
+
+fn open_sync_page(cx: &mut TestAppContext, sync: bool) -> SyncPageHandle {
+    let committed = Rc::new(RefCell::new(Vec::new()));
+    let value = Rc::new(RefCell::new(10.0_f32));
+    let (page_committed, page_value) = (Rc::clone(&committed), Rc::clone(&value));
+    let window = cx.open_window(size(px(300.0), px(80.0)), move |_, _| SyncPage {
+        value: page_value,
+        sync,
+        committed: page_committed,
+    });
+    (committed, window.into(), value)
+}
+
+/// 点进数值框，让它的输入框拿到焦点。
+fn focus_sync_input(window: &mut Window, cx: &mut App) {
+    window.click("sync-num", cx);
+    seg_frames(window, cx);
+}
+
+/// 数值框的提交（回车）走输入框的事件，事件要等一轮 effect 才送到订户：
+/// 按完回车转一圈任务再断言。
+fn press_enter_and_settle(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle) {
+    cx.update_window(window, |_, window, cx| {
+        window.press("enter", cx);
+    })
+    .expect("按回车");
+    cx.run_until_parked();
+}
+
+#[test]
+fn focused_input_ignores_external_value_by_default() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let (committed, window, value) = open_sync_page(&mut cx, false);
+    cx.update_window(window, |_, window, cx| {
+        seg_frames(window, cx);
+        focus_sync_input(window, cx);
+        // 焦点在外，面板外把值改成 15。
+        *value.borrow_mut() = 15.0;
+        seg_frames(window, cx);
+    })
+    .expect("改外部值");
+    press_enter_and_settle(&mut cx, window);
+    assert_eq!(
+        committed.borrow().last(),
+        Some(&10.0),
+        "默认焦点期间外部值不进来"
+    );
+}
+
+#[test]
+fn sync_while_focused_lets_external_values_through() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let (committed, window, value) = open_sync_page(&mut cx, true);
+    cx.update_window(window, |_, window, cx| {
+        seg_frames(window, cx);
+        focus_sync_input(window, cx);
+        // 焦点在外，面板外把值改成 15：这次要写进输入框。
+        *value.borrow_mut() = 15.0;
+        seg_frames(window, cx);
+    })
+    .expect("改外部值");
+    press_enter_and_settle(&mut cx, window);
+    assert_eq!(
+        committed.borrow().last(),
+        Some(&15.0),
+        "开了 sync_while_focused 外部值写得进来"
+    );
+}
+
+#[test]
+fn number_field_lets_external_value_in_when_unfocused() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let (_committed, window, value) = open_sync_page(&mut cx, false);
+    cx.update_window(window, |_, window, cx| {
+        seg_frames(window, cx);
+        // 没点进去（输入框没焦点），外部值照旧写进来。
+        *value.borrow_mut() = 15.0;
+        seg_frames(window, cx);
+        assert_eq!(
+            window.find("sync-num-input").value(),
+            Some("15"),
+            "没焦点的时候外部值照旧跟进"
+        );
+    })
+    .expect("改外部值");
+}
+
+/// 一只文字框：值挂在 `Rc` 上，测试从外面改它。
+struct TextPage {
+    value: Rc<RefCell<SharedString>>,
+    sync: bool,
+}
+
+impl Render for TextPage {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = window_palette();
+        let value = self.value.borrow().clone();
+        div().size_full().p(px(10.0)).child(
+            text_field(p, "sync-text", "T", "", value, |_, _, _| {}).sync_while_focused(self.sync),
+        )
+    }
+}
+
+fn open_text_page(
+    cx: &mut TestAppContext,
+    sync: bool,
+) -> (gpui_kit::AnyWindowHandle, Rc<RefCell<SharedString>>) {
+    let value = Rc::new(RefCell::new(SharedString::from("甲")));
+    let page_value = Rc::clone(&value);
+    let window = cx.open_window(size(px(300.0), px(80.0)), move |_, _| TextPage {
+        value: page_value,
+        sync,
+    });
+    (window.into(), value)
+}
+
+#[test]
+fn text_field_takes_external_value_while_focused_only_when_asked() {
+    for sync in [false, true] {
+        let mut cx = TestAppContext::single();
+        cx.update(gpui_kit::init);
+        let (window, value) = open_text_page(&mut cx, sync);
+        cx.update_window(window, |_, window, cx| {
+            seg_frames(window, cx);
+            window.click("sync-text-input", cx);
+            seg_frames(window, cx);
+            // 焦点在外，面板外把值换成「乙」。
+            *value.borrow_mut() = "乙".into();
+            seg_frames(window, cx);
+            let shown = window.find("sync-text-input").value().map(str::to_string);
+            match sync {
+                false => assert_eq!(shown.as_deref(), Some("甲"), "默认焦点期间外部值不进来"),
+                true => assert_eq!(
+                    shown.as_deref(),
+                    Some("乙"),
+                    "开了 sync_while_focused，外部值在框里"
+                ),
+            }
+        })
+        .expect("渲染文字框");
+    }
 }

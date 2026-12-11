@@ -308,12 +308,23 @@ impl PropertyRow {
     }
 
     /// 行尾的「恢复默认值」：`modified` 的时候一直显示，没改过的话悬停才出来
-    /// （Unreal、Godot 的做法）。
+    /// （Unreal、Godot 的做法）。提示文字是写死的中文；界面不是中文的用
+    /// [`PropertyRow::reset_with_tip`] 自己给。
     pub fn reset(self, modified: bool, on_reset: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.reset_with_tip(modified, "恢复默认值", on_reset)
+    }
+
+    /// 同 [`PropertyRow::reset`]，悬停提示自己给：库不管本地化，提示文字跟着界面走。
+    pub fn reset_with_tip(
+        self,
+        modified: bool,
+        tip: impl Into<SharedString>,
+        on_reset: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
         let icon = self.section.style.icons.reset.clone();
         let tool = RowTool {
             icon,
-            tip: "恢复默认值".into(),
+            tip: tip.into(),
             shown: modified,
             on_click: std::rc::Rc::new(on_reset),
         };

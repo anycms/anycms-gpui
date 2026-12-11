@@ -11,7 +11,7 @@ use gpui_kit::{
     Styled, Subscription, Window, px,
 };
 
-use super::field_row;
+use super::{field_row, part};
 use crate::palette::Palette;
 
 pub type ChangeHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
@@ -26,6 +26,7 @@ pub struct TextField {
     value: SharedString,
     secret: bool,
     bare: bool,
+    sync_while_focused: bool,
     on_change: ChangeHandler,
 }
 
@@ -47,6 +48,7 @@ pub fn text_field(
         value: value.into(),
         secret: false,
         bare: false,
+        sync_while_focused: false,
         on_change: Rc::new(on_change),
     }
 }
@@ -71,6 +73,14 @@ impl TextField {
     /// 只有输入框，不带名称列：放进属性面板的行里（`PropertyRow`），名称由那一行写。
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// 输入框带着焦点时，外部改了 `value` 也写进来。默认关着：打字的时候外部写进来的
+    /// 值会把没敲完的字盖掉、把光标挪走。要撤销、联动、远程同步这类面板外的改动
+    /// 即时反映到正编辑的框里，就打开。
+    pub fn sync_while_focused(mut self, sync: bool) -> Self {
+        self.sync_while_focused = sync;
         self
     }
 }
@@ -108,11 +118,14 @@ impl RenderOnce for TextField {
         });
         let input = state.read(cx).input.clone();
         input.update(cx, |input, cx| {
-            if input.value() != self.value && !input.focus_handle(cx).is_focused(window) {
+            let focused = input.focus_handle(cx).is_focused(window);
+            if input.value() != self.value && (!focused || self.sync_while_focused) {
                 input.set_value(self.value.clone(), window, cx);
             }
         });
-        let mut element = Input::new(&input).appearance(true);
+        let mut element = Input::new(&input)
+            .id(ElementId::Name(part(&self.id, "-input")))
+            .appearance(true);
         if self.bare {
             // 不带名称的那种放进属性面板的行里，矮一档才装得进一行。
             element = element.with_size(Size::Small);

@@ -21,7 +21,7 @@ use gpui_kit::{App, Pixels, Rgba, rgb};
 ///         border_strong: rgb(0x3d4554),
 ///         text_primary: rgb(0xf3f5f8),
 ///         text_muted: rgb(0x9aa4b4),
-///         text_faint: rgb(0x6b7687),
+///         text_faint: rgb(0x828da0),
 ///         accent_bg: rgb(0x2c70e6),
 ///         accent_hover_bg: rgb(0x2563eb),
 ///         accent_text: rgb(0xffffff),
@@ -67,6 +67,11 @@ pub struct Palette {
     pub border_strong: Rgba,
     pub text_primary: Rgba,
     pub text_muted: Rgba,
+    /// 最淡的一档文字：说明、占位这类辅助小字。拿它画字的地方都当正文排版，所以
+    /// 它对 `panel_bg` 的对比度至少要 4.5（WCAG AA 小字的线）；比这更淡的颜色放
+    /// 进来，设置页的小字就不知道达不达标了。用 [`Palette::contrast`] 检查：
+    /// `Palette::contrast(faint, panel_bg) >= 4.5`。深浅两套各自对着自己的
+    /// `panel_bg` 算，参考值见下面的示例和 `examples/gallery.rs` 里的两套。
     pub text_faint: Rgba,
     pub accent_bg: Rgba,
     pub accent_hover_bg: Rgba,
@@ -121,6 +126,19 @@ impl Palette {
         } else {
             rgb(0x000000)
         }
+    }
+
+    /// 两个不透明颜色的对比度（WCAG），大的在前；1.0 到 21.0。调色板的合同
+    /// （比如 [`Palette::text_faint`] 对 `panel_bg` 至少 4.5）用它检查。
+    ///
+    /// ```no_run
+    /// use anycms_gpui::Palette;
+    ///
+    /// # let p: Palette = unimplemented!();
+    /// assert!(Palette::contrast(p.text_faint, p.panel_bg) >= 4.5, "小字要达标");
+    /// ```
+    pub fn contrast(a: Rgba, b: Rgba) -> f32 {
+        contrast_ratio(rgba24(a), rgba24(b))
     }
 }
 
@@ -220,6 +238,92 @@ fn contrast_ratio(a: u32, b: u32) -> f32 {
         (la + 0.05) / (lb + 0.05)
     } else {
         (lb + 0.05) / (la + 0.05)
+    }
+}
+
+/// 测试用的参考色板：深浅各一套，`text_faint` 对 `panel_bg` 过 4.5 的线。
+/// `examples/gallery.rs` 里的两套和它同源，改值要两边一起改。
+#[cfg(test)]
+pub(crate) fn test_palette(dark: bool) -> Palette {
+    use gpui_kit::px;
+
+    let deep = Palette {
+        dark: true,
+        app_bg: rgb(0x111318),
+        sidebar_bg: rgb(0x171a21),
+        panel_bg: rgb(0x1c2028),
+        row_bg: rgb(0x232833),
+        field_bg: rgb(0x14171d),
+        border: rgb(0x2d3340),
+        border_strong: rgb(0x3d4554),
+        text_primary: rgb(0xf3f5f8),
+        text_muted: rgb(0x9aa4b4),
+        text_faint: rgb(0x828da0),
+        accent_bg: rgb(0x2c70e6),
+        accent_hover_bg: rgb(0x2563eb),
+        accent_text: rgb(0xffffff),
+        button_bg: rgb(0x232833),
+        button_hover_bg: rgb(0x323948),
+        button_active_bg: rgb(0x323948),
+        ok: rgb(0x22c55e),
+        warn: rgb(0xf59e0b),
+        danger: rgb(0xef4444),
+        ok_fill: rgb(0x157038),
+        danger_fill: rgb(0xcb3b3b),
+        stage_bg: rgb(0x0d0f14),
+        scrim_bg: rgb(0x0000008c),
+        toast_bg: rgb(0x27303f),
+        hud_bg: rgb(0x0b0e14e6),
+        hud_text: rgb(0xffffff),
+        log_bg: rgb(0x14171d),
+        r_sm: px(4.0),
+        r_md: px(6.0),
+        r_lg: px(10.0),
+        gap_sm: px(6.0),
+        gap_md: px(12.0),
+        gap_lg: px(20.0),
+        page_pad: px(20.0),
+    };
+    let light = Palette {
+        dark: false,
+        app_bg: rgb(0xf4f5f7),
+        sidebar_bg: rgb(0xeceef2),
+        panel_bg: rgb(0xffffff),
+        row_bg: rgb(0xebeef3),
+        field_bg: rgb(0xf8fafc),
+        border: rgb(0xdce0e6),
+        border_strong: rgb(0xc3c9d4),
+        text_primary: rgb(0x181c23),
+        text_muted: rgb(0x5c6675),
+        text_faint: rgb(0x6b7482),
+        accent_bg: rgb(0x2563eb),
+        accent_hover_bg: rgb(0x1d4ed8),
+        accent_text: rgb(0xffffff),
+        button_bg: rgb(0xebeef3),
+        button_hover_bg: rgb(0xe0e6ef),
+        button_active_bg: rgb(0xe0e6ef),
+        ok: rgb(0x16a34a),
+        warn: rgb(0xd97706),
+        danger: rgb(0xdc2626),
+        ok_fill: rgb(0x11833b),
+        danger_fill: rgb(0xbb2020),
+        stage_bg: rgb(0x181c23),
+        scrim_bg: rgb(0x0000006b),
+        toast_bg: rgb(0x1f2937),
+        hud_bg: rgb(0x111827),
+        hud_text: rgb(0xffffff),
+        log_bg: rgb(0xf8fafc),
+        r_sm: px(4.0),
+        r_md: px(6.0),
+        r_lg: px(10.0),
+        gap_sm: px(6.0),
+        gap_md: px(12.0),
+        gap_lg: px(20.0),
+        page_pad: px(20.0),
+    };
+    match dark {
+        true => deep,
+        false => light,
     }
 }
 
