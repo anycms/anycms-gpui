@@ -64,6 +64,15 @@ pub trait PortalPanel: gpui_kit::base::dock::Panel {
         true
     }
 
+    /// 页签组里只开着一页时，还要不要那条页签行。
+    ///
+    /// 画布这类**自带页签**的面板可以关掉：那一行只剩一个「画布」标题和放大按钮，
+    /// 与面板自己的文档页签叠成两行。关掉之后放大按钮由面板自己画。
+    /// 组里还有其他页时不生效——总得留个地方切回来。
+    fn tab_bar(&self, _: &App) -> bool {
+        true
+    }
+
     /// 浮出去之后那扇窗口的样子：标题、多大、最小多大。标题默认取 `panel_name`。
     fn floating_window(&self) -> FloatingWindow {
         FloatingWindow {
@@ -80,6 +89,7 @@ pub trait PortalPanelView: PanelView {
     fn title(&self, window: &mut Window, cx: &mut App) -> AnyElement;
     fn toolbar(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement>;
     fn floatable(&self, cx: &App) -> bool;
+    fn tab_bar(&self, cx: &App) -> bool;
     fn floating_window(&self, cx: &App) -> FloatingWindow;
     /// 让区域把这块面板拿掉，但面板还归调用方留着。
     fn detach(&self, area: &mut DockArea, window: &mut Window, cx: &mut Context<DockArea>);
@@ -96,6 +106,10 @@ impl<T: PortalPanel> PortalPanelView for Entity<T> {
 
     fn floatable(&self, cx: &App) -> bool {
         self.read(cx).floatable(cx)
+    }
+
+    fn tab_bar(&self, cx: &App) -> bool {
+        self.read(cx).tab_bar(cx)
     }
 
     fn floating_window(&self, cx: &App) -> FloatingWindow {

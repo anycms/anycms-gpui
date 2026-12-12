@@ -377,6 +377,14 @@ impl GroupSkin {
         if visible.is_empty() {
             return Empty.into_any_element();
         }
+        // 只有一页、且这一页说自己不要页签行（画布自带文档页签）：整行不画。
+        // 组里多一页就照常画，否则没地方切回来。
+        if visible.len() == 1
+            && PortalPanelHandle::of(&group.panels()[visible[0]])
+                .is_some_and(|panel| !panel.tab_bar(cx))
+        {
+            return Empty.into_any_element();
+        }
         let displayed = group.active_panel().map(|panel| panel.panel_id(cx));
         let shown_ix = displayed.and_then(|id| {
             group
