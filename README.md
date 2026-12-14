@@ -1,6 +1,6 @@
 # anycms-gpui
 
-**anycms-gpui** is a set of reusable UI components for desktop apps built with [gpui-kit](https://crates.io/crates/gpui-kit) 0.12. It knows nothing about any one application: the app brings its own colours and decides what each panel shows, and the crate supplies the layout, the inputs and the state that goes with them. The first user is open-stream-studio, whose workbench inspector is built from it.
+**anycms-gpui** is a set of reusable UI components for desktop apps built with [gpui-kit](https://crates.io/crates/gpui-kit) 1.0. It knows nothing about any one application: the app brings its own colours and decides what each panel shows, and the crate supplies the layout, the inputs and the state that goes with them. The first user is open-stream-studio, whose workbench inspector is built from it.
 
 - **Palette**: the colours and sizes every component reads, filled in once from the app's theme.
 - **fields**: property value inputs — number (drag to scrub), angle dial, slider, text, select, segmented, icon choice, toggle, colour field with a picker popover, colour wheel.
@@ -40,6 +40,8 @@ anycms-gpui 是给 GPUI 桌面应用用的通用界面组件，只依赖 `gpui-k
 构件不带自己的颜色，每次调用都传入一份 `Palette`。它是普通的 `Copy` 结构，字段全公开，没有默认值：应用启动时按自己的主题把每个字段填好，深浅两套各一份，之后原样传给构件。
 
 数值框、颜色框里借用的是 gpui-kit 的输入框，光标、选中的文字、下拉、开关、勾选框这些只有 gpui-kit 的主题管得到。`apply_kit_theme` 把调色板写给它，两边就对上了：启动时调一次，换主题时再调。不调也能用，只是那些地方跟着 gpui-kit 默认的主题走（深色的界面里会是浅色的输入框）。
+
+应用里直接用的 gpui-kit 按钮也跟着走。按钮每个变体读的是自己的一组颜色，`apply_kit_theme` 一并写了：`Primary`、`Link` 用强调色，`Secondary` 用次按钮色，`Danger`、`Warning`、`Success` 用 `danger_fill`、`warn`、`ok_fill`，悬停、按下各比底色深一档。调色板里没有信息色，`Button::Info` 还是 gpui-kit 自己的颜色。
 
 ```text
 Palette {
@@ -204,10 +206,23 @@ TabSet::new(
 | `.style(..)` | 样式：内置的 `TabVariant`，或者自己实现的 `TabStyle` |
 | `.placement(..)` | 页签行放在内容框的哪一边：`Top`（默认）、`Bottom`、`Left`、`Right` |
 | `.even()` | 页签顺着排的方向平分整行；默认各占各的宽度 |
-| `.fill()` | 占满外层给的高度（外层要是弹性容器）；默认只有内容那么大 |
+| `.fill()` | 占满外层给的地方；**外层必须是弹性容器**，见下文。默认只有内容那么大 |
 | `.leading(element)`、`.trailing(element)` | 页签行两头放的东西：「新建」按钮、更多菜单 |
 | `.content(..)` | 内容框，按当前页的序号画；不给就只有页签行 |
 | `.close_icon(svg 路径)` | 关闭按钮的图标，默认取 gpui-kit 自带的那一套 |
+
+`.fill()` 只在弹性容器里管用：它给页签组加的是 `flex_1`，`div().flex()`、`div().flex_col()` 这样的父元素才认；放进普通的块容器（没设布局的 `div()`）里等于没加，页签组还是只有内容那么大。要页签组占满一层，外层这样写：
+
+```rust
+div()
+    .flex_col()
+    .size_full()
+    .child(
+        TabSet::new(palette, "settings", tabs)
+            .fill()
+            .content(|ix, _, _| pages[ix].clone().into_any_element()),
+    )
+```
 
 内置的样式（`TabVariant`）：
 

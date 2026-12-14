@@ -142,10 +142,11 @@ impl Palette {
     }
 }
 
-/// 让 gpui-kit 自带构件（输入框的光标和选区、开关、下拉、滑杆、提示）的配色和这份调色板一致。
+/// 让 gpui-kit 自带构件（输入框的光标和选区、开关、下拉、滑杆、提示、按钮）的配色和这份调色板一致。
 ///
 /// 输入框里闪烁的光标、选中的文字底色只有 gpui-kit 的主题管得了，`fields` 里借用它输入框的构件
-/// 因此跟着主题走。应用启动时调一次，换主题时再调：
+/// 因此跟着主题走。gpui-kit 的按钮每个变体读自己的一组颜色，这里一并写上；调色板里没有信息色，
+/// `Button::Info` 不跟，还是 gpui-kit 自己的颜色。应用启动时调一次，换主题时再调：
 ///
 /// ```no_run
 /// use anycms_gpui::{Palette, apply_kit_theme};
@@ -213,9 +214,63 @@ pub fn apply_kit_theme(palette: Palette, cx: &mut App) {
         theme.red = palette.danger.into();
         theme.green = palette.ok.into();
         theme.blue = palette.accent_bg.into();
+
+        // 按钮每个变体读自己的一组，描边的文字和边读上面对应的颜色。这几组是装主题的时候才从
+        // `primary` 这些颜色回退出来的，装完再改它们追不到按钮，所以单独写一遍。
+        theme.button_primary = palette.accent_bg.into();
+        theme.button_primary_hover = palette.accent_hover_bg.into();
+        theme.button_primary_active = palette.accent_hover_bg.into();
+        theme.button_primary_foreground = palette.accent_text.into();
+        theme.button_secondary = palette.button_bg.into();
+        theme.button_secondary_hover = palette.button_hover_bg.into();
+        theme.button_secondary_active = palette.button_active_bg.into();
+        theme.button_secondary_foreground = palette.text_primary.into();
+        theme.link_hover = palette.accent_hover_bg.into();
+        theme.link_active = palette.accent_hover_bg.into();
+
+        // 状态色的悬停、按下两档调色板里没有：照强调色的做法两档都比底色深，压在上面的白字
+        // 对比度只增不减。实心的用调色板里压暗过的填充色，描边的用亮的那一档。
+        const HOVER: f32 = 0.1;
+        const PRESSED: f32 = 0.18;
+        theme.danger_hover = darkened(palette.danger, HOVER).into();
+        theme.danger_active = darkened(palette.danger, PRESSED).into();
+        theme.button_danger = palette.danger_fill.into();
+        theme.button_danger_hover = darkened(palette.danger_fill, HOVER).into();
+        theme.button_danger_active = darkened(palette.danger_fill, PRESSED).into();
+        theme.button_danger_foreground = Palette::on_color(palette.danger_fill).into();
+        theme.warning_hover = darkened(palette.warn, HOVER).into();
+        theme.warning_active = darkened(palette.warn, PRESSED).into();
+        theme.button_warning = palette.warn.into();
+        theme.button_warning_hover = darkened(palette.warn, HOVER).into();
+        theme.button_warning_active = darkened(palette.warn, PRESSED).into();
+        theme.button_warning_foreground = Palette::on_color(palette.warn).into();
+        theme.success_hover = darkened(palette.ok, HOVER).into();
+        theme.success_active = darkened(palette.ok, PRESSED).into();
+        theme.button_success = palette.ok_fill.into();
+        theme.button_success_hover = darkened(palette.ok_fill, HOVER).into();
+        theme.button_success_active = darkened(palette.ok_fill, PRESSED).into();
+        theme.button_success_foreground = Palette::on_color(palette.ok_fill).into();
+
+        // 开关关着时的轨道和圆钮还读 gpui-kit 的默认值（开着的轨道由构件自己换成强调色）。
+        // 滑杆这两个只管直接用 gpui-kit `Slider` 的应用：库里的 `slider_field` 自己传色。
+        theme.switch = palette.border_strong.into();
+        theme.switch_thumb = palette.accent_text.into();
+        theme.slider_bar = palette.accent_bg.into();
+        theme.slider_thumb = palette.accent_bg.into();
+
         theme.radius = palette.r_md;
         theme.radius_lg = palette.r_lg;
     });
+}
+
+/// 往黑里掺 `amount`。
+fn darkened(color: Rgba, amount: f32) -> Rgba {
+    Rgba {
+        r: color.r * (1.0 - amount),
+        g: color.g * (1.0 - amount),
+        b: color.b * (1.0 - amount),
+        a: color.a,
+    }
 }
 
 /// 相对亮度（WCAG）；透明度按不透明算。

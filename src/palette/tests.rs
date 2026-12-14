@@ -36,6 +36,41 @@ fn kit_theme_takes_its_colours_from_the_palette() {
         assert_eq!(hex(theme.primary.into()), 0x2c70e6);
         assert_eq!(theme.radius, px(6.0));
     });
+    // 按钮每个变体读自己的一组：只写 `primary` 的话开关换了颜色，实心按钮还是 gpui-kit 默认的。
+    cx.update(|cx| {
+        use gpui_kit::component::theme::Theme;
+        let theme = Theme::global(cx);
+        assert_eq!(hex(theme.button_primary.into()), 0x2c70e6);
+        assert_eq!(hex(theme.button_primary_hover.into()), 0x2563eb);
+        assert_eq!(hex(theme.button_primary_active.into()), 0x2563eb);
+        assert_eq!(hex(theme.button_primary_foreground.into()), 0xffffff);
+        assert_eq!(hex(theme.button_secondary.into()), 0x232833);
+        assert_eq!(hex(theme.button_secondary_hover.into()), 0x323948);
+        assert_eq!(hex(theme.button_secondary_foreground.into()), 0xf3f5f8);
+        assert_eq!(hex(theme.button_danger.into()), 0xcb3b3b);
+        assert_eq!(hex(theme.button_danger_foreground.into()), 0xffffff);
+        assert_eq!(hex(theme.button_success.into()), 0x157038);
+        assert_eq!(hex(theme.button_warning.into()), 0xf59e0b);
+        // 琥珀色上白字不够对比度，压黑字。
+        assert_eq!(hex(theme.button_warning_foreground.into()), 0x000000);
+        assert_eq!(hex(theme.link.into()), 0x2c70e6);
+        assert_eq!(hex(theme.link_hover.into()), 0x2563eb);
+        assert_eq!(hex(theme.link_active.into()), 0x2563eb);
+    });
+    // 开关关着时的轨道、圆钮，和滑杆的轨道、滑块也跟着调色板走；圆钮要和开、关两种轨道都分得开。
+    cx.update(|cx| {
+        use gpui_kit::component::theme::Theme;
+        let theme = Theme::global(cx);
+        assert_eq!(hex(theme.switch.into()), 0x3d4554);
+        assert_eq!(hex(theme.switch_thumb.into()), 0xffffff);
+        assert_eq!(hex(theme.slider_bar.into()), 0x2c70e6);
+        assert_eq!(hex(theme.slider_thumb.into()), 0x2c70e6);
+        let thumb: Rgba = theme.switch_thumb.into();
+        for (state, track) in [("关", theme.switch), ("开", theme.primary)] {
+            let track: Rgba = track.into();
+            assert_ne!(hex(thumb), hex(track), "圆钮要和{state}着的轨道分得开");
+        }
+    });
     // 换成浅色，模式和颜色都跟着换。
     let light = Palette {
         dark: false,
@@ -49,6 +84,63 @@ fn kit_theme_takes_its_colours_from_the_palette() {
         assert!(!theme.is_dark());
         assert_eq!(hex(theme.background.into()), 0xf4f5f7);
     });
+}
+
+/// 状态色的实心按钮三档（底色、悬停、按下）要分得开，字压在每一档上都要够 4.5；深浅两套都查。
+#[test]
+fn status_buttons_read_apart_in_every_state() {
+    let cx = gpui_kit::TestAppContext::single();
+    cx.update(gpui_kit::init);
+    for dark in [true, false] {
+        let which = match dark {
+            true => "深色",
+            false => "浅色",
+        };
+        cx.update(|cx| apply_kit_theme(test_palette(dark), cx));
+        cx.update(|cx| {
+            use gpui_kit::component::theme::Theme;
+            let theme = Theme::global(cx);
+            for (name, text, base, hover, active) in [
+                (
+                    "危险",
+                    theme.button_danger_foreground,
+                    theme.button_danger,
+                    theme.button_danger_hover,
+                    theme.button_danger_active,
+                ),
+                (
+                    "警告",
+                    theme.button_warning_foreground,
+                    theme.button_warning,
+                    theme.button_warning_hover,
+                    theme.button_warning_active,
+                ),
+                (
+                    "成功",
+                    theme.button_success_foreground,
+                    theme.button_success,
+                    theme.button_success_hover,
+                    theme.button_success_active,
+                ),
+            ] {
+                let text: Rgba = text.into();
+                let (base, hover, active): (Rgba, Rgba, Rgba) =
+                    (base.into(), hover.into(), active.into());
+                assert_ne!(hex(hover), hex(base), "{which}的{name}按钮悬停了要有变化");
+                assert_ne!(
+                    hex(active),
+                    hex(hover),
+                    "{which}的{name}按钮按下要和悬停分得开"
+                );
+                for (state, bg) in [("底色", base), ("悬停", hover), ("按下", active)] {
+                    assert!(
+                        Palette::contrast(text, bg) >= 4.5,
+                        "{which}的{name}按钮{state}上的字要够 4.5"
+                    );
+                }
+            }
+        });
+    }
 }
 
 /// 参考色板的淡字和次要字对各自的面板底都要过 WCAG AA 小字的线（4.5）。
