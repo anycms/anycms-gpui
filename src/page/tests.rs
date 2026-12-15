@@ -140,6 +140,81 @@ fn text_on_its_own_tint_reads_at_least_4_5_in_both_themes() {
     }
 }
 
+/// 实底的小牌：底是状态色的实色，字对它的对比度深浅两套调色板下都不低于 4.5——五种的、自己给颜色的都是。
+/// 字是黑白里对底色对比度高的那个，本来不够 4.5 的才再调；`.solid()` 写在颜色前头还是后头都一样。
+#[test]
+fn a_solid_tag_reads_at_least_4_5_on_its_own_colour_in_both_themes() {
+    for dark in [true, false] {
+        let p = test_palette(dark);
+        let which = match dark {
+            true => "深色",
+            false => "浅色",
+        };
+        let severities = Severity::all().into_iter().map(|severity| {
+            (
+                format!("{severity:?}"),
+                StatusTag::new(p, "x").severity(severity).solid().colors(),
+                severity.color(p),
+            )
+        });
+        let own = [
+            rgb(0x6b7280),
+            rgb(0xffffff),
+            rgb(0x000000),
+            rgb(0xff00ff),
+            rgb(0x7c3aed),
+            rgb(0x767676),
+        ]
+        .into_iter()
+        .map(|color| {
+            (
+                format!("自定的 {:06x}", hex(color)),
+                StatusTag::new(p, "x").color(color).solid().colors(),
+                color,
+            )
+        });
+        for (what, (text, bg), raw) in severities.chain(own) {
+            // 底就是这种状态的实色，不透明。
+            assert_eq!(bg, Rgba { a: 1.0, ..raw }, "{which}的{what}：底色");
+            let ratio = Palette::contrast(text, bg);
+            assert!(ratio >= 4.5, "{which}的{what}：字对底色只有 {ratio:.2}");
+            // 字是黑白里对底色对比度高的那个；够 4.5 就原样用，不够才往远处调。
+            let best = match Palette::contrast(rgb(0xffffff), bg)
+                >= Palette::contrast(rgb(0x000000), bg)
+            {
+                true => rgb(0xffffff),
+                false => rgb(0x000000),
+            };
+            assert_eq!(
+                hex(text),
+                hex(Palette::ensure_contrast(best, bg, 4.5)),
+                "{which}的{what}：从黑白里挑，不够再调"
+            );
+            // 淡底的小牌底是同一个颜色掺淡的，实底的是不掺的。
+            let (_, tinted) = super::status::status_colors(p, raw);
+            assert_eq!(
+                (hex(tinted), tinted.a),
+                (hex(bg), 0.16),
+                "{which}的{what}：淡底是同一个颜色掺到 16%"
+            );
+        }
+        // 顺序随便，换颜色之后还是实底；圆点用的是字色。
+        assert_eq!(
+            StatusTag::new(p, "x").solid().danger().colors(),
+            StatusTag::new(p, "x").danger().solid().colors()
+        );
+        assert_eq!(
+            StatusTag::new(p, "x").solid().ok().color(p.warn).colors(),
+            StatusTag::new(p, "x").color(p.warn).solid().colors()
+        );
+        assert_eq!(
+            StatusTag::new(p, "x").ok().dot().solid().colors(),
+            StatusTag::new(p, "x").ok().solid().colors(),
+            "带不带圆点，颜色一样"
+        );
+    }
+}
+
 /// 带圆点的：圆点在字前面，和字一个颜色；字在底色块里上下居中。
 #[test]
 fn a_dot_sits_before_the_text_and_the_text_stays_centred() {
@@ -202,6 +277,8 @@ enum Slot {
     Fits,
     ChipPlain,
     ChipRemove,
+    SolidShort,
+    SolidLong,
 }
 
 /// 一排标签，或者一块块容器里的标签。
@@ -278,6 +355,39 @@ impl Render for Tags {
                         .on_remove(move |_, _| crossed.set(crossed.get() + 1))
                         .into_any_element()
                 }
+                Slot::SolidShort => div()
+                    .w(px(100.0))
+                    .child(
+                        StatusTag::new(p, "输出")
+                            .solid()
+                            .danger()
+                            .dot()
+                            .id("solid-short"),
+                    )
+                    .into_any_element(),
+                Slot::SolidLong => div()
+                    .id("solid-row")
+                    .test_support()
+                    .w(px(160.0))
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(
+                        StatusTag::new(p, LONG)
+                            .solid()
+                            .danger()
+                            .dot()
+                            .id("solid-long"),
+                    )
+                    .child(
+                        div()
+                            .id("solid-next")
+                            .test_support()
+                            .flex_shrink_0()
+                            .w(px(40.0))
+                            .h(px(20.0)),
+                    )
+                    .into_any_element(),
             })
             .collect();
         let host = div().size_full().p(px(16.0));
@@ -351,6 +461,62 @@ fn long_text_shrinks_inside_its_block_and_never_pushes_its_neighbours() {
             "和旁边的隔着间距"
         );
         assert!(next.right() <= fits.right(), "旁边的还在这一排里");
+    })
+    .expect("渲染标签");
+}
+
+/// 实底的小牌样子和淡底的一样：一样高，圆点在字前面，字待在底色块正中；文字长了照样截断、不挤走旁边的。
+#[test]
+fn a_solid_tag_keeps_the_shape_of_a_tinted_one() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(400.0), px(120.0)), |_, _| Tags {
+        slots: vec![Slot::SolidShort, Slot::SolidLong],
+        stacked: true,
+        crossed: Rc::new(Cell::new(0)),
+    });
+    let window: AnyWindowHandle = window.into();
+    cx.update_window(window, |_, window, cx| {
+        frames(window, cx);
+        let (tag, dot) = (
+            window.find("solid-short").bounds(),
+            window.find("solid-short-dot").bounds(),
+        );
+        let text = painted(window, "solid-short-text");
+        assert_eq!(tag.size.height, px(20.0), "和淡底的一样高");
+        assert!(dot.right() <= text.left(), "圆点在字前面：{dot:?} {text:?}");
+        assert_eq!(dot.size, size(px(6.0), px(6.0)));
+        assert!(
+            close(pxs(dot.center().y), pxs(tag.center().y))
+                && close(pxs(text.center().y), pxs(tag.center().y)),
+            "圆点和字都待在底色块正中：{dot:?} {text:?} {tag:?}"
+        );
+        assert_eq!(text_in(window, "solid-short-text").as_deref(), Some("输出"));
+
+        // 长文字：截断，不挤走旁边的，高度不变。
+        let (row, tag, next) = (
+            window.find("solid-row").bounds(),
+            window.find("solid-long").bounds(),
+            window.find("solid-next").bounds(),
+        );
+        assert!(
+            tag.right() <= next.left() - px(8.0) + px(0.5),
+            "不挤走旁边的：{tag:?} {next:?}"
+        );
+        assert!(next.right() <= row.right() + px(0.5), "旁边的还在这一排里");
+        assert!(next.size.width == px(40.0), "旁边的没被压窄");
+        assert_eq!(tag.size.height, px(20.0), "高度不变");
+        let ink = painted(window, "solid-long-text");
+        assert!(
+            ink.left() >= tag.left() && ink.right() <= tag.right() + px(0.5),
+            "字待在底色块里：{ink:?} {tag:?}"
+        );
+        assert!(close(pxs(ink.center().y), pxs(tag.center().y)), "上下居中");
+        assert_eq!(
+            text_in(window, "solid-long-text").as_deref(),
+            Some(LONG),
+            "文字还是原文，截断只在画的时候"
+        );
     })
     .expect("渲染标签");
 }

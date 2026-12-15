@@ -1,0 +1,196 @@
+//! HUD 的占位块：画面还没出来的时候，摆在画面的位置上。
+
+use gpui_kit::base::TestTextExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Rgba,
+    SharedString, Styled as _, TestSupportExt as _, Window, div, px, svg,
+};
+
+use crate::fields::part;
+use crate::palette::Palette;
+
+/// 四周的留白、图标和两行字之间的间距；图标的边长、一行字的高。
+const PAD: f32 = 8.0;
+const GAP: f32 = 4.0;
+const ICON: f32 = 18.0;
+const LINE_HEIGHT: f32 = 16.0;
+/// 没选中时一圈细边的宽，选中时描边的宽。
+const BORDER: f32 = 1.0;
+const RING: f32 = 2.0;
+
+/// 画面还没出来时的占位块：一个图标、一句话、一行提示，摆在画面的位置上。深色的底 `hud_bg`；没选中时
+/// 一圈细边，选中了描一圈强调色的边（[`HudCard::selected`]）。多大由外层定，占满外层给的地方。
+/// 自己不带状态；要在无头测试里找它就给一个 [`HudCard::id`]。两行字长了都省略号截断，不出块。
+///
+/// ```no_run
+/// use anycms_gpui::{HudCard, Palette};
+///
+/// fn waiting(p: Palette) -> impl gpui_kit::IntoElement {
+///     HudCard::new(p, "摄像头").icon("icons/camera.svg").hint("正在等待画面帧…")
+/// }
+/// ```
+#[derive(IntoElement)]
+pub struct HudCard {
+    id: Option<ElementId>,
+    palette: Palette,
+    icon: Option<SharedString>,
+    title: SharedString,
+    hint: Option<(SharedString, Option<Rgba>)>,
+    selected: bool,
+}
+
+impl HudCard {
+    /// 一块占位：一句话。自己不带状态，不用 `id`。
+    pub fn new(palette: Palette, title: impl Into<SharedString>) -> Self {
+        Self {
+            id: None,
+            palette,
+            icon: None,
+            title: title.into(),
+            hint: None,
+            selected: false,
+        }
+    }
+
+    /// 图标，svg 路径，强调色。不给就没有图标。
+    pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    /// 一行小字：在等什么、为什么没出来。次要文字的颜色，要用别的颜色接着调 [`HudCard::hint_color`]。
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some((hint.into(), None));
+        self
+    }
+
+    /// 提示的颜色：出错的用调色板的 `warn`、`danger`。
+    pub fn hint_color(mut self, color: Rgba) -> Self {
+        self.hint = self.hint.map(|(hint, _)| (hint, Some(color)));
+        self
+    }
+
+    /// 选中了：描一圈强调色的边。选没选中肉眼分得开，块的大小不跟着变。
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// 给它一个 `id`：它自己、图标（加 `-icon`）、两行字（加 `-title`、`-hint`）和选中的那圈边（加 `-ring`）
+    /// 就能在无头测试里按 id 找到。
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// 没选中时那圈细边的颜色。
+    #[cfg(test)]
+    pub(crate) fn border(&self) -> Rgba {
+        self.palette.hud_line()
+    }
+
+    /// 选中时描边的颜色。
+    #[cfg(test)]
+    pub(crate) fn ring(&self) -> Rgba {
+        self.palette.accent_bg
+    }
+}
+
+impl RenderOnce for HudCard {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self {
+            id,
+            palette: p,
+            icon,
+            title,
+            hint,
+            selected,
+        } = self;
+        let named = |suffix: &str| id.as_ref().map(|id| part(id, suffix));
+        // 内容一层：圆角、裁切都在这一层上，长了的字截断在里头。
+        let body = div()
+            .absolute()
+            .inset_0()
+            .rounded(p.r_md)
+            .bg(p.hud_bg)
+            .overflow_hidden()
+            .p(px(PAD))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(GAP))
+            .text_center()
+            .children(icon.map(|path| {
+                let icon = svg()
+                    .path(path)
+                    .flex_shrink_0()
+                    .size(px(ICON))
+                    .text_color(p.accent_bg);
+                match named("-icon") {
+                    Some(id) => icon.id(id).test_support().into_any_element(),
+                    None => icon.into_any_element(),
+                }
+            }))
+            .child({
+                let line = div()
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .line_height(px(LINE_HEIGHT))
+                    .text_color(p.hud_text)
+                    .child(title.clone().test_text(title));
+                match named("-title") {
+                    Some(id) => line.id(id).test_support().into_any_element(),
+                    None => line.into_any_element(),
+                }
+            })
+            .children(hint.map(|(hint, color)| {
+                let line = div()
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .line_height(px(LINE_HEIGHT))
+                    .text_color(color.unwrap_or_else(|| p.hud_muted()))
+                    .child(hint.clone().test_text(hint));
+                match named("-hint") {
+                    Some(id) => line.id(id).test_support().into_any_element(),
+                    None => line.into_any_element(),
+                }
+            }));
+        let card = div()
+            .relative()
+            .size_full()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .child(body)
+            // 边画在内容上面：没选中是一圈细边；选中了再压一圈强调色的粗边，盖在细边上。
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(p.r_md)
+                    .border(px(BORDER))
+                    .border_color(p.hud_line()),
+            )
+            .when(selected, |card| {
+                let ring = div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(p.r_md)
+                    .border(px(RING))
+                    .border_color(p.accent_bg);
+                card.child(match named("-ring") {
+                    Some(id) => ring.id(id).test_support().into_any_element(),
+                    None => ring.into_any_element(),
+                })
+            });
+        match id {
+            Some(id) => card.id(id).test_support().into_any_element(),
+            None => card.into_any_element(),
+        }
+    }
+}

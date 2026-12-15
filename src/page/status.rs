@@ -4,6 +4,9 @@
 //! 字是这种状态的颜色，底是它掺淡的；字对底色的对比度不低于 4.5，不够的字色用 [`Palette::ensure_contrast`]
 //! 调到达标。文字长了收缩、省略号截断，待在底色块的正中，不把旁边的东西挤走。
 //!
+//! [`StatusTag::solid`] 是实底的小牌（「输出」「预览」）：底是状态色的实色，字是黑白里对底色对比度高的那个，
+//! 压在深浅画面上都看得清。
+//!
 //! ```no_run
 //! use anycms_gpui::{Palette, StatusTag};
 //! use gpui_kit::IntoElement as _;
@@ -12,6 +15,7 @@
 //!     vec![
 //!         StatusTag::new(p, "已完成").ok().into_any_element(),
 //!         StatusTag::new(p, "待付款").warn().dot().into_any_element(),
+//!         StatusTag::new(p, "输出").solid().danger().into_any_element(),
 //!     ]
 //! }
 //! ```
@@ -83,6 +87,8 @@ pub struct StatusTag {
     severity: Severity,
     /// 五种以外自己给的颜色；给了它就不看 `severity`。
     color: Option<Rgba>,
+    /// 实底的小牌：底是状态色的实色，不是掺淡的。
+    solid: bool,
     dot: bool,
 }
 
@@ -95,6 +101,7 @@ impl StatusTag {
             text: text.into(),
             severity: Severity::Neutral,
             color: None,
+            solid: false,
             dot: false,
         }
     }
@@ -150,14 +157,32 @@ impl StatusTag {
         self
     }
 
-    /// 字色和底色：底是状态色掺淡的，字是状态色调到对底色够 4.5 的。
-    pub(crate) fn colors(&self) -> (Rgba, Rgba) {
-        status_colors(
-            self.palette,
-            self.color
-                .unwrap_or_else(|| self.severity.color(self.palette)),
-        )
+    /// 实底的小牌（「输出」「预览」）：底是状态色的实色，字是黑白里对底色对比度高的那个（不够 4.5 再调）。
+    /// 不透明，压在深浅画面上都看得清；形状、圆点和淡底的一样。
+    pub fn solid(mut self) -> Self {
+        self.solid = true;
+        self
     }
+
+    /// 字色和底色：淡底的底是状态色掺淡的，字是状态色调到对底色够 4.5 的；实底的底是状态色的实色，
+    /// 字是黑白里挑的。
+    pub(crate) fn colors(&self) -> (Rgba, Rgba) {
+        let color = self
+            .color
+            .unwrap_or_else(|| self.severity.color(self.palette));
+        match self.solid {
+            true => solid_colors(color),
+            false => status_colors(self.palette, color),
+        }
+    }
+}
+
+/// 一种颜色当实底小牌用时的字色和底色：底是它自己（不透明），字从 [`Palette::on_color`] 挑出的黑或白出发，
+/// 对底色不够 4.5 再用 [`Palette::ensure_contrast`] 调。
+pub(crate) fn solid_colors(color: Rgba) -> (Rgba, Rgba) {
+    let bg = Rgba { a: 1.0, ..color };
+    let text = Palette::ensure_contrast(Palette::on_color(bg), bg, MIN_CONTRAST);
+    (text, bg)
 }
 
 /// 一种颜色当标签用时的字色和底色。字对着「淡底压在 `panel_bg` 上」算对比度：标签平常就摆在面板、

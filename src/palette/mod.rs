@@ -7,7 +7,7 @@ use gpui_kit::{App, Pixels, Rgba, rgb};
 ///
 /// ```no_run
 /// use anycms_gpui::Palette;
-/// use gpui_kit::{px, rgb};
+/// use gpui_kit::{px, rgb, rgba};
 ///
 /// fn dark_palette() -> Palette {
 ///     Palette {
@@ -34,9 +34,9 @@ use gpui_kit::{App, Pixels, Rgba, rgb};
 ///         ok_fill: rgb(0x157038),
 ///         danger_fill: rgb(0xcb3b3b),
 ///         stage_bg: rgb(0x0d0f14),
-///         scrim_bg: rgb(0x0000008c),
+///         scrim_bg: rgba(0x0000008c),
 ///         toast_bg: rgb(0x27303f),
-///         hud_bg: rgb(0x0b0e14e6),
+///         hud_bg: rgba(0x0b0e14e6),
 ///         hud_text: rgb(0xffffff),
 ///         log_bg: rgb(0x14171d),
 ///         r_sm: px(4.0),
@@ -87,11 +87,15 @@ pub struct Palette {
     /// 实心的成功按钮的底色：压暗到白字够 4.5 的对比度。
     pub ok_fill: Rgba,
     pub danger_fill: Rgba,
-    /// 预览区的底色。
+    /// 预览区的底色：[`crate::Stage`] 画框的底。
     pub stage_bg: Rgba,
+    /// 盖在一块东西上面的遮罩（[`crate::Scrim`]）的底色，多半是半透明的黑。
     pub scrim_bg: Rgba,
+    /// 提示（toast）的底色，给 gpui-kit 的 `Notification` 用；库里没有构件读它。
     pub toast_bg: Rgba,
-    /// 压在画面上的浮层（HUD）的底色和文字。
+    /// 压在画面上的浮层（HUD）的底色和文字：[`crate::HudPill`]、[`crate::HudBar`]、[`crate::HudCard`]，
+    /// 没有画面时舞台中间的那段话。次要文字和细线是 `hud_text` 掺淡的，见 [`Palette::hud_muted`]、
+    /// [`Palette::hud_line`]。
     pub hud_bg: Rgba,
     pub hud_text: Rgba,
     pub log_bg: Rgba,
@@ -194,7 +198,23 @@ impl Palette {
             a: color.a,
         }
     }
+
+    /// 压在画面上的次要文字：`hud_text` 掺淡到七成。HUD 上的第二行字、没选中的标签用它，
+    /// 和 [`Palette::hud_text`] 的正文分得开。参考色板里对着 HUD 的底色，深浅主题的对比度都在 9 以上。
+    pub fn hud_muted(self) -> Rgba {
+        Palette::tint(self.hud_text, HUD_MUTED)
+    }
+
+    /// 压在画面上的细线：`hud_text` 掺淡到两成多。HUD 的分隔线、小牌和占位块没选中时的边用它。
+    pub fn hud_line(self) -> Rgba {
+        Palette::tint(self.hud_text, HUD_LINE)
+    }
 }
+
+/// 次要文字那一档：`hud_text` 留下多少。
+const HUD_MUTED: f32 = 0.7;
+/// 细线那一档。
+const HUD_LINE: f32 = 0.22;
 
 /// `from` 往 `to` 掺 `t`（0 到 1），每个通道按 8 位色阶四舍五入。
 fn mix24(from: u32, to: u32, t: f32) -> u32 {
@@ -389,7 +409,7 @@ fn contrast_ratio(a: u32, b: u32) -> f32 {
 /// `examples/gallery.rs` 里的两套和它同源，改值要两边一起改。
 #[cfg(test)]
 pub(crate) fn test_palette(dark: bool) -> Palette {
-    use gpui_kit::px;
+    use gpui_kit::{px, rgba};
 
     let deep = Palette {
         dark: true,
@@ -415,9 +435,9 @@ pub(crate) fn test_palette(dark: bool) -> Palette {
         ok_fill: rgb(0x157038),
         danger_fill: rgb(0xcb3b3b),
         stage_bg: rgb(0x0d0f14),
-        scrim_bg: rgb(0x0000008c),
+        scrim_bg: rgba(0x0000008c),
         toast_bg: rgb(0x27303f),
-        hud_bg: rgb(0x0b0e14e6),
+        hud_bg: rgba(0x0b0e14e6),
         hud_text: rgb(0xffffff),
         log_bg: rgb(0x14171d),
         r_sm: px(4.0),
@@ -452,7 +472,7 @@ pub(crate) fn test_palette(dark: bool) -> Palette {
         ok_fill: rgb(0x11833b),
         danger_fill: rgb(0xbb2020),
         stage_bg: rgb(0x181c23),
-        scrim_bg: rgb(0x0000006b),
+        scrim_bg: rgba(0x0000006b),
         toast_bg: rgb(0x1f2937),
         hud_bg: rgb(0x111827),
         hud_text: rgb(0xffffff),

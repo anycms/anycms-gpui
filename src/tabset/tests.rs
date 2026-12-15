@@ -6,7 +6,7 @@ use std::{
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, IntoElement, MouseButton, Pixels, Point, Render,
-    ScrollDelta, StyleRefinement, TestAppContext, Window, div, point, px, rgb, size,
+    ScrollDelta, StyleRefinement, TestAppContext, Window, div, point, px, rgb, rgba, size,
 };
 
 use super::*;
@@ -655,7 +655,7 @@ fn palette() -> Palette {
         ok_fill: rgb(0x11833b),
         danger_fill: rgb(0xbb2020),
         stage_bg: rgb(0x181c23),
-        scrim_bg: rgb(0x0000006b),
+        scrim_bg: rgba(0x0000006b),
         toast_bg: rgb(0x1f2937),
         hud_bg: rgb(0x111827),
         hud_text: rgb(0xffffff),

@@ -11,6 +11,7 @@
 - **table**: a record table for list pages — columns, a row count and cell renderers go in, selection, sorting and double-clicks come back out, with loading, empty and failed states on board.
 - **page**: page skeleton pieces — `PageHeader` (breadcrumbs, title, a status tag, right-aligned actions and a description line), `StatusTag` (five severities whose text is tuned to a 4.5:1 contrast on its own tint), `FilterBar` (search, filters, right-aligned actions, removable condition chips) and `StateView` (loading, empty, failed and ready looks for a panel that is not a table).
 - **console**: a log console — a row count and a line renderer go in; rows wrap instead of truncating, only the visible rows are painted, and the view follows the newest line until the user scrolls up (a "back to latest" button resumes).
+- **stage**: a preview stage — a dark rounded frame that fills the space it is given; the picture is scaled to a ratio and centred (the `fit_aspect_size` helper is public), with a centred message while there is no picture, a `Scrim` overlay and HUD slots at the four corners and on the top and bottom edges (`HudPill`, `HudBar`, `HudCard`, `StatusTag::solid`).
 
 Run `cargo run --example gallery` to see every component in one window (add a page name such as `fields` to open on that page, `light` for the light theme, `split` for a layout with every dock open). The property panel page switches between the four layouts live.
 
@@ -31,7 +32,7 @@ anycms-gpui 是给 GPUI 桌面应用用的通用界面组件，只依赖 `gpui-k
 
 | 模块 | 内容 |
 | --- | --- |
-| [`palette`](src/palette/mod.rs) | `Palette`：构件读的全部颜色和尺寸；`tint`（语义色的半透明底）、`on_color`（实心填充上该配黑字还是白字）、`over`（半透明的颜色铺在底上的实色）、`ensure_contrast`（把字色调到对底色够对比度） |
+| [`palette`](src/palette/mod.rs) | `Palette`：构件读的全部颜色和尺寸；`tint`（语义色的半透明底）、`on_color`（实心填充上该配黑字还是白字）、`over`（半透明的颜色铺在底上的实色）、`ensure_contrast`（把字色调到对底色够对比度）；压在画面上的次要文字、细线 `hud_muted`、`hud_line` |
 | [`fields`](src/fields/mod.rs) | 属性值的输入构件：数值框、滑杆、文字框（含掩码）、下拉、分段、开关、颜色框、色盘；带框的能标成出错的（`invalid`） |
 | [`props`](src/props/mod.rs) | 属性面板：滚动列、可折叠分节、成格的行、分节开合状态；当表单用时的必填标记、出错说明、提交栏 `FormFooter` |
 | [`floating`](src/floating/mod.rs) | 可浮出的面板：`FloatablePanel`、窗口规格 `FloatingWindow`、摆放 `place_floating` |
@@ -40,6 +41,7 @@ anycms-gpui 是给 GPUI 桌面应用用的通用界面组件，只依赖 `gpui-k
 | [`table`](src/table/mod.rs) | 列表表格：`RecordTable`、空状态 `RecordEmpty` |
 | [`page`](src/page/mod.rs) | 页面骨架：页头 `PageHeader`；状态标签 `StatusTag`、`Severity`；筛选条 `FilterBar`、条件条 `FilterChip`；页面状态 `StateView`、`LoadState` |
 | [`console`](src/console/mod.rs) | 日志控制台：`LogConsole`、级别 `LogLevel`、一行 `LogLine` |
+| [`stage`](src/stage/mod.rs) | 预览舞台：`Stage`、算画面尺寸 `fit_aspect_size`；压在画面上的 HUD：提示 `HudPill`、横栏 `HudBar`、占位块 `HudCard`；遮罩 `Scrim` |
 
 ## 调色板
 
@@ -50,6 +52,8 @@ anycms-gpui 是给 GPUI 桌面应用用的通用界面组件，只依赖 `gpui-k
 应用里直接用的 gpui-kit 按钮也跟着走。按钮每个变体读的是自己的一组颜色，`apply_kit_theme` 一并写了：`Primary`、`Link` 用强调色，`Secondary` 用次按钮色，`Danger`、`Warning`、`Success` 用 `danger_fill`、`warn`、`ok_fill`，悬停、按下各比底色深一档。调色板里没有信息色，`Button::Info` 还是 gpui-kit 自己的颜色。
 
 [日志控制台](#日志控制台)的底色是调色板的 `log_bg`，库里读它的只有这一个构件。
+
+[预览舞台和 HUD](#预览舞台和-hud)读的是 `stage_bg`（画框的底色）、`hud_bg`（压在画面上的提示、横栏、占位块的底，半透明）、`hud_text`（它们上面的字）和 `scrim_bg`（遮罩）。HUD 上的次要文字和细线是 `hud_text` 掺淡的两档：`Palette::hud_muted`（留七成）和 `Palette::hud_line`（留两成多）。参考色板里 `hud_bg` 是半透明的，算上面的字够不够对比度要对着 `Palette::over(hud_bg, stage_bg)` 算：`hud_text` 深浅主题都在 17 以上，次要文字那一档在 9 以上。`toast_bg` 留给[提示](#提示)，它不另包构件，直接给 gpui-kit 的 `Notification`。
 
 gpui-kit 的表格（[列表表格](#列表表格)包的就是它）读的是自己的一组颜色，`apply_kit_theme` 也一并写了：底是面板色，表头是行色，行线取 `border`；悬停的行是灰底，选中的行是强调色的淡底（深色掺 18%；浅色的白底上淡得快，掺 28%），两种分得开；骨架条、拖列时的提示线也取自调色板。滚动条不归它管，轨道和滑块是 gpui-kit 按深浅主题自带的颜色。
 
@@ -495,12 +499,13 @@ PageHeader::new(p, "订单")
 
 ### 状态标签
 
-`StatusTag` 是业务状态的一枚小标签：「已完成」「待付款」。列表页状态那一列、页头标题旁边、别处枚举出来的几种状态都用它。字是这种状态的颜色，底是它掺淡的；字对自己底色的对比度不低于 4.5（深浅两套调色板都算过），不够的字色用 `Palette::ensure_contrast` 调到达标。文字长了收缩、省略号截断，待在底色块的正中，不把旁边的东西挤走。
+`StatusTag` 是业务状态的一枚小标签：「已完成」「待付款」。列表页状态那一列、页头标题旁边、别处枚举出来的几种状态都用它。字是这种状态的颜色，底是它掺淡的；字对自己底色的对比度不低于 4.5（深浅两套调色板都算过），不够的字色用 `Palette::ensure_contrast` 调到达标。压在预览画面上用时换成实底的 `.solid()`。两种都是文字长了收缩、省略号截断，待在底色块的正中，不把旁边的东西挤走。
 
 ```rust
 StatusTag::new(p, "已完成").ok()
 StatusTag::new(p, "待付款").warn().dot()
 StatusTag::new(p, "草稿").color(rgb(0x6b7280))
+StatusTag::new(p, "输出").solid().danger()      // 实底的小牌，压在预览画面上
 ```
 
 | 写法 | 意思 |
@@ -508,6 +513,7 @@ StatusTag::new(p, "草稿").color(rgb(0x6b7280))
 | `StatusTag::new(palette, "已完成")` | 一枚中性的标签，颜色用下面的写法换 |
 | `.severity(Severity::Ok)`，或者 `.neutral()`、`.info()`、`.ok()`、`.warn()`、`.danger()` | 五种深浅：中性用 `text_muted`，信息用强调色，成功、警告、危险用 `ok`、`warn`、`danger`；各有同名的写法 |
 | `.color(rgb(0x6b7280))` | 五种以外自己给颜色：字是它，底是它掺淡的，字一样调到够 4.5 |
+| `.solid()` | 实底的小牌（「输出」「直播中」），压在预览画面上用：底是状态色的实色、不透明，深浅画面上都看得清；字是黑白里对底色对比度高的那个，不够 4.5 再调。和 `.severity(..)`、`.color(..)`、`.dot()` 一起用，形状和淡底的一样 |
 | `.dot()` | 字前面加一个实心的小圆点，和字一个颜色 |
 | `.id("order-status-3")` | 标签自己不带状态，不用 `id`。给了它，标签、圆点（加 `-dot`）和文字（加 `-text`）就能在无头测试里按 id 找到 |
 | `Severity::color(palette)` | 这种状态在调色板里的颜色；`Severity::all()` 是全部五种 |
@@ -622,6 +628,88 @@ LogConsole::new(p, "run-log")
 - 元素 id：滚动区是 `{id}-list`，工具栏是 `{id}-toolbar`，空状态是 `{id}-empty`，「回到最新」是 `{id}-latest`，行是 `{id}-row-序号`，行里的三格各加 `-time`、`-level`、`-text`，无头测试里按这个找。
 
 截图里工具栏上的按钮是 gallery 自己的 gpui-kit 按钮；底下「空的」「窄的」两块也是 gallery 摆的样例。
+
+## 预览舞台和 HUD
+
+`Stage` 是预览画面、缩略图、拖动中的画面那一块「深色的画框，画面摆在中间，上面压着几样东西」。画框多大由外层定，圆角带边、底色是 `stage_bg`，里面的东西出不了框；画面按给的比例缩放、居中，放不下的地方露出舞台的底色，没有画面时正中写一段话。画面是应用的：舞台每帧把算好的宽、高交给应用的一个闭包。压在画面上的几样小东西都是不带状态的构件，颜色只取调色板的 `hud_bg`、`hud_text`。
+
+```rust
+use anycms_gpui::{HudBar, HudPill, Palette, Scrim, Stage, StatusTag};
+
+Stage::new(p, "program")
+    .fit(16.0 / 9.0)                     // 画面按这个比例缩放、居中，两边留舞台的底色
+    .picture(|w, h, _, _| img(frame).w(w).h(h))
+    .message("预览已暂停", "点击下方视图栏的「恢复预览」重新启动画面渲染")   // 没有画面时居中
+    .top_left(StatusTag::new(p, "输出").solid().danger())
+    .top_right(StatusTag::new(p, "直播中").solid().ok().dot())
+    .top(HudPill::new(p, "按 Esc 或 F 退出全屏"))
+    .bottom(HudBar::new(p).child("1920×1080").child("60 fps"))
+
+// 盖在画面上的遮罩，用 Stage 的 .scrim(..) 给进去
+Scrim::new(p).id("stop-scrim").on_click(close).child(confirm_box)
+```
+
+![预览舞台和 HUD](docs/screenshots/stage.png)
+
+| 写法 | 意思 |
+| --- | --- |
+| `Stage::new(palette, "program")` | 一块空的画框，占满外层给的地方。`id` 用给它里面的元素起名，同一个窗口里别重名 |
+| `.fit(16.0 / 9.0)` | 画面按这个比例（宽比高）缩放、居中，放不下的地方露出舞台的底色。不给就铺满画框 |
+| `.picture(f)` | 怎么画画面：每一帧调一次 `f(宽, 高, window, cx)`，宽、高已经按 `.fit` 算好，多半给的是 `img(..).w(w).h(h)`。画框多大要到布局之后才知道，所以也是布局之后才调，同一帧画出来的尺寸就是准的。画面还没来的时候不给 `.picture`，才画 `.message` 那段话 |
+| `.message("预览已暂停", "提示")` | 没有画面时正中写的一段话：一行标题、一段提示（次要文字的颜色，长了换行，最多三行）。提示可以给空的 |
+| `.scrim(scrim)` | 盖在画面（或者中间那段话）上的遮罩，压在 HUD 的下面 |
+| `.top_left(东西)`、`.top(东西)`、`.top_right(东西)` | HUD 钉在上边：左上角、正中、右上角，离边 6 像素。`bottom_left`、`bottom`、`bottom_right` 是下边同名的三个写法 |
+| `.top_left(a).top_left(b)` | 同一个槽里放几样，从左到右排。窄了放不下时长的先截断，短的还是原样，都不出框 |
+| `.backdrop(rgb(0x1c2028))` | 舞台底下那块的颜色。画面铺到角上时，圆弧外面会露出画面的方角，舞台在四个角上拿这个颜色盖住。默认是 `panel_bg`（页签页内容框的底色），舞台摆在别的底色上（浮出的窗口、自己画的卡片）就告诉它 |
+| `fit_aspect_size(avail_w, avail_h, aspect)` | 在可用区域里保持比例能放下的最大 `(宽, 高)`，舞台给画面算尺寸用的；自己摆一块按比例缩放的东西也能用。宽、高不到 1 的当成 1，比例不到 0.05 的当成 0.05，NaN、无穷也照下限算 |
+| `HudPill::new(palette, "按 Esc 或 F 退出全屏")` | 一枚提示：`hud_bg` 的底、细线的边、`hud_text` 的字。`.icon("icons/keyboard.svg")` 在字前面加一个小图标；文字长了截断，字待在牌子的正中 |
+| `HudBar::new(palette).child("1920×1080").child("60 fps")` | 一条横栏，放几个数字：等宽字体，格子之间一根细线，窄了长的格子先截断。`.font_family("Menlo")` 换字体，默认取 gpui-kit 主题的等宽字体 |
+| `HudCard::new(palette, "摄像头").icon(path).hint("等待首帧")` | 画面还没出来时的占位块：图标、标题、一行提示。占满外层给的地方，外层要定宽高；文字长了截断 |
+| `HudCard::new(..).selected(true)` | 选中的描一圈强调色，没选中的是一圈细线，占位块的大小不跟着变 |
+| `HudCard::new(..).hint_color(palette.warn)` | 提示换成别的颜色（「窗口关了」用警告色）；默认是次要文字那一档 |
+| `Scrim::new(palette)` | 一块遮罩：盖住外层（外层要是 `relative` 的），底色 `scrim_bg`，正中摆 `.child(..)` 给的内容，内容离遮罩的四边至少留 12。不限于舞台，页面上盖一个放大的二维码、一个确认框也用它 |
+| 遮罩里的内容 `.max_w_full()` | 内容可能比遮罩还宽时（盖在一块不大的舞台上）给它：内容收到遮罩里头那么宽；不给就两边裁掉 |
+| `Scrim::new(palette).on_click(close)` | 点了遮罩本身（内容以外的地方）调的回调，多半是收起；点正中的内容不报。不给的话就是一块点不动的遮罩 |
+| `.id("stop-scrim")` | `HudPill`、`HudBar`、`HudCard`、`Scrim` 都不带状态，不用 `id`。给了它，无头测试里就能按 id 找到 |
+| `Palette::hud_muted()`、`Palette::hud_line()` | 压在画面上的次要文字、细线：`hud_text` 掺淡的两档。HUD 的第二行字、分隔线、没选中时的边用的就是它们，别处压在画面上的字也用这两档 |
+
+其余的：
+
+- **从下往上**是画面（或者没有画面时中间那段话）、遮罩、HUD。舞台自己在窗口里什么都不记：画面有没有、遮罩盖不盖、占位块选没选中，都由应用每帧给。
+- **压在画面上的字看得清**：实底的小牌不透明；`HudPill`、`HudBar`、`HudCard` 的底是半透明的 `hud_bg`，铺在 `stage_bg` 上是一块深色，字是 `hud_text`，亮画面、暗画面上都读得出。
+- **占满外层给的地方**：弹性容器（`div().flex().flex_col()`）里是剩下的那一块，定高的容器里是整个容器，和 `RecordTable`、`LogConsole` 一样。
+- 元素 id：画框是 `id`，画面层是它加 `-picture`，中间那段话是 `-message`（标题 `-title`、提示 `-hint`），上下两条 HUD 是 `-hud-top`、`-hud-bottom`；`HudPill` 的图标和文字各加 `-icon`、`-text`；`HudBar` 的格子是 `-cell-序号`；`HudCard` 的图标、标题、提示、选中时那圈边各加 `-icon`、`-title`、`-hint`、`-ring`；遮罩正中的内容是 `Scrim` 的 `id` 加 `-content`。
+
+截图里画面是 gallery 用色块画的样例（应用给的是自己的一帧），遮罩里的确认框和它上面的按钮、第三行三张带边框的卡片也是 gallery 摆的。第三行左边卡片里那块窄舞台摆在应用背景色上（不是页面的底色），调了 `.backdrop(p.app_bg)`。
+
+## 提示
+
+提示（toast）不另包：gpui-kit 的 `Notification` 该有的都有（信息、成功、警告、出错，标题、一个操作按钮、放在哪个角、自动消失、点了干什么），它自己实现了 `Styled`，调色板留给提示的 `toast_bg` 用 `.bg(..)` 给它就行。
+
+```rust
+use anycms_gpui::Palette;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::{Anchor, Styled as _};
+
+window.push_notification(
+    Notification::success("订单 SO-2026-0057 已保存")
+        .title("已保存")
+        .placement(Anchor::BottomRight)
+        .bg(p.toast_bg)
+        .text_color(Palette::on_color(p.toast_bg))
+        .action(|_, _, _| Button::new("view-order").small().outline().label("查看")),
+    cx,
+);
+```
+
+- **字色要跟着给**：`Notification` 自己只定底色（gpui-kit 主题的浮层色）和边色，字色是跟着外面走的。参考色板的 `toast_bg` 深浅主题都是深色，字色不给的话浅色主题下是深字压在深底上。关闭按钮和级别的小图标还是 gpui-kit 主题的颜色。
+- **带了操作按钮的提示不会自动消失**：`.action(..)` 一给，gpui-kit 就不再给它计时，要用户点关闭，或者应用自己收；不带操作按钮的过一会儿自己走（`.autohide(false)` 能关掉）。
+- **窗口要用 gpui-kit 的方式开**：提示画在窗口根上带着的一层里。开窗口之前调一次 `gpui_kit::init(cx)`，窗口用 `gpui_kit::open_window(..)` 开（它给内容套上了 gpui-kit 的 `Root`），之后 `window.push_notification(提示, cx)` 往里加。直接用 `cx.open_window(..)` 开的窗口根上没有它，加提示会 panic。
+
+这一节的示例在 crate 根的文档测试里编过，没有在真窗口里弹出来看过。
 
 ## 约定
 

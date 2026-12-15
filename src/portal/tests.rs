@@ -10,7 +10,7 @@ use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Axis, Context, ElementId, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
     ScrollDelta, Styled as _, TestAppContext, TestSupportExt as _, Window, WindowBounds, div,
-    point, px, rgb, size,
+    point, px, rgb, rgba, size,
 };
 
 use super::skin::{close_id, dock_id, float_id, tab_id, zoom_id};
@@ -212,7 +212,7 @@ fn palette() -> Palette {
         ok_fill: rgb(0x11833b),
         danger_fill: rgb(0xbb2020),
         stage_bg: rgb(0x181c23),
-        scrim_bg: rgb(0x0000006b),
+        scrim_bg: rgba(0x0000006b),
         toast_bg: rgb(0x1f2937),
         hud_bg: rgb(0x111827),
         hud_text: rgb(0xffffff),

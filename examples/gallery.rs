@@ -14,14 +14,14 @@ use std::{cell::RefCell, rc::Rc};
 
 use anycms_gpui::{
     BarAnchor, BarStyle, DockPlacement, FIELD_GAP, FilterBar, FloatablePanel, FloatingContent,
-    FloatingEvent, FloatingWindow, FormFooter, FrameStyle, LoadState, LogConsole, LogLine,
-    PageHeader, Palette, Portal, PortalDock, PortalLayout, PortalPanel, PortalTarget,
-    PropertyEmpty, PropertyFilter, PropertyHeader, PropertyPanel, PropertySearch, PropertySections,
-    PropertyStyle, RecordEmpty, RecordTable, Severity, StateView, StatusTag, TabItem, TabLook,
-    TabPlacement, TabSet, TabStyle, TabVariant, angle_field, apply_kit_theme, color_field,
-    color_wheel, field_row, format_hex_color, icon_choice, number_field, property_check,
-    property_group, property_pair, property_panel, property_row, property_switch, secret_field,
-    segmented, select_field, slider_field, text_field, toggle_field,
+    FloatingEvent, FloatingWindow, FormFooter, FrameStyle, HudBar, HudCard, HudPill, LoadState,
+    LogConsole, LogLine, PageHeader, Palette, Portal, PortalDock, PortalLayout, PortalPanel,
+    PortalTarget, PropertyEmpty, PropertyFilter, PropertyHeader, PropertyPanel, PropertySearch,
+    PropertySections, PropertyStyle, RecordEmpty, RecordTable, Scrim, Severity, Stage, StateView,
+    StatusTag, TabItem, TabLook, TabPlacement, TabSet, TabStyle, TabVariant, angle_field,
+    apply_kit_theme, color_field, color_wheel, field_row, format_hex_color, icon_choice,
+    number_field, property_check, property_group, property_pair, property_panel, property_row,
+    property_switch, secret_field, segmented, select_field, slider_field, text_field, toggle_field,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Placement;
@@ -37,10 +37,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, ElementId,
     Entity, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement, Render, RenderOnce, Rgba, ScrollHandle, SharedString,
+    ParentElement, Pixels, Render, RenderOnce, Rgba, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, TaskExt as _,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, px, relative, rgb, size,
-    transparent_black,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, linear_color_stop, linear_gradient,
+    point, px, relative, rgb, rgba, size, transparent_black,
 };
 
 /// 深色的一套。
@@ -69,9 +69,9 @@ fn dark_palette() -> Palette {
         ok_fill: rgb(0x157038),
         danger_fill: rgb(0xcb3b3b),
         stage_bg: rgb(0x0d0f14),
-        scrim_bg: rgb(0x0000008c),
+        scrim_bg: rgba(0x0000008c),
         toast_bg: rgb(0x27303f),
-        hud_bg: rgb(0x0b0e14e6),
+        hud_bg: rgba(0x0b0e14e6),
         hud_text: rgb(0xffffff),
         log_bg: rgb(0x14171d),
         r_sm: px(4.0),
@@ -111,7 +111,7 @@ fn light_palette() -> Palette {
         ok_fill: rgb(0x11833b),
         danger_fill: rgb(0xbb2020),
         stage_bg: rgb(0x181c23),
-        scrim_bg: rgb(0x0000006b),
+        scrim_bg: rgba(0x0000006b),
         toast_bg: rgb(0x1f2937),
         hud_bg: rgb(0x111827),
         hud_text: rgb(0xffffff),
@@ -208,6 +208,7 @@ enum Kind {
     Form,
     Page,
     Console,
+    Stage,
     Log,
     /// 用代码临时加进来的一块面板。
     Note(u32),
@@ -227,6 +228,7 @@ impl Kind {
             Kind::Form => "form",
             Kind::Page => "page",
             Kind::Console => "console",
+            Kind::Stage => "stage",
             Kind::Log => "log",
             Kind::Note(_) => "note",
         }
@@ -245,6 +247,7 @@ impl Kind {
             Kind::Form => "表单".into(),
             Kind::Page => "页面骨架".into(),
             Kind::Console => "日志控制台".into(),
+            Kind::Stage => "预览舞台".into(),
             Kind::Log => "日志".into(),
             Kind::Note(n) => format!("新面板 {n}"),
         }
@@ -1279,6 +1282,7 @@ impl Render for Page {
             Kind::Form => self.form_page(window, cx),
             Kind::Page => self.page_page(cx),
             Kind::Console => self.console_page(cx),
+            Kind::Stage => self.stage_page(cx),
             Kind::Log => div()
                 .size_full()
                 .child(self.shared.log.clone())
@@ -4097,6 +4101,473 @@ impl Page {
             .child(samples)
             .into_any_element()
     }
+
+    /// 「预览舞台」：上面三块舞台（横画面、竖画面、遮罩），中间一块没有画面的、一块 HUD 压满的、一块铺满的，
+    /// 下面单独摆提示和横栏、占位块、状态标签。
+    fn stage_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.shared.palette();
+        let view = cx.entity();
+        let card = |caption: &'static str, min_w: f32, body: AnyElement| {
+            div()
+                .flex_grow(1.0)
+                .flex_basis(px(min_w))
+                .min_w(px(min_w))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(div().text_xs().text_color(p.text_muted).child(caption))
+                // 同一行里说明占的行数不一样多时卡片还是一样高：正文撑满剩下的一块，贴着底摆。
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .justify_end()
+                        .child(body),
+                )
+        };
+        let row = |items: Vec<AnyElement>| div().flex().flex_wrap().gap(px(12.0)).children(items);
+        let boxed = |body: AnyElement| {
+            div()
+                .flex_1()
+                .rounded(p.r_md)
+                .border_1()
+                .border_color(p.border)
+                .child(body)
+                .into_any_element()
+        };
+        let framed = |height: f32, stage: Stage| {
+            div()
+                .h(px(height))
+                .flex()
+                .flex_col()
+                .child(stage)
+                .into_any_element()
+        };
+        let tags = |texts: Vec<AnyElement>| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .children(texts)
+        };
+
+        let wide = Stage::new(p, "stage-wide")
+            .fit(16.0 / 9.0)
+            .picture(|w, h, _, _| scenery(w, h, false, Some("横画面 1920×1080")))
+            .top_left(StatusTag::new(p, "输出").solid().danger())
+            .top_right(StatusTag::new(p, "预览").solid().info());
+        let tall = Stage::new(p, "stage-tall")
+            .fit(9.0 / 16.0)
+            .picture(|w, h, _, _| scenery(w, h, true, Some("竖画面 1080×1920")))
+            .top_left(StatusTag::new(p, "直播中").solid().ok().dot())
+            .bottom_right(StatusTag::new(p, "网络不稳").solid().warn());
+        let cover = Stage::new(p, "stage-cover")
+            .fit(16.0 / 9.0)
+            .picture(|w, h, _, _| scenery(w, h, false, None))
+            .scrim(
+                Scrim::new(p)
+                    .id("stage-scrim")
+                    .on_click(said(&view, "点了遮罩本身：当作不停止"))
+                    .child(
+                        div()
+                            .id("stage-confirm")
+                            .w(px(236.0))
+                            .max_w_full()
+                            .p(px(14.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.0))
+                            .bg(p.panel_bg)
+                            .rounded(p.r_lg)
+                            .border_1()
+                            .border_color(p.border)
+                            .text_color(p.text_primary)
+                            .shadow_lg()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .child("停止推流？"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_muted)
+                                    .child("6 路画面会一起停掉。"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .justify_end()
+                                    .gap(px(8.0))
+                                    .child(
+                                        Button::new("stage-keep")
+                                            .small()
+                                            .outline()
+                                            .label("继续推流")
+                                            .on_click(clicking(said(
+                                                &view,
+                                                "点了遮罩里的「继续推流」",
+                                            ))),
+                                    )
+                                    .child(
+                                        Button::new("stage-stop")
+                                            .small()
+                                            .danger()
+                                            .label("停止")
+                                            .on_click(clicking(said(
+                                                &view,
+                                                "点了遮罩里的「停止」",
+                                            ))),
+                                    ),
+                            ),
+                    ),
+            );
+        let waiting = Stage::new(p, "stage-waiting")
+            .message("还没有画面", "在视图栏里选一路画面，或者等采集设备连上。");
+        let full = Stage::new(p, "stage-full")
+            .picture(|w, h, _, _| scenery(w, h, false, Some("铺满画框")))
+            .top_left(StatusTag::new(p, "输出").solid().danger())
+            .top_right(StatusTag::new(p, "直播中").solid().ok().dot());
+        let everywhere = Stage::new(p, "stage-hud")
+            .fit(16.0 / 9.0)
+            .picture(|w, h, _, _| scenery(w, h, false, None))
+            .top_left(StatusTag::new(p, "输出").solid().danger())
+            .top_left(StatusTag::new(p, "预览").solid().info())
+            .top(HudPill::new(p, "按空格键退出全屏").icon(IconName::Keyboard.path()))
+            .top_right(StatusTag::new(p, "直播中").solid().ok().dot())
+            .bottom_left(HudPill::new(p, "00:12:34").icon(IconName::Timer.path()))
+            // 这一块窄窗口下只有三百来点宽，横栏放两个短的才不挤。
+            .bottom(HudBar::new(p).child("1080p").child("60 fps"))
+            .bottom_right(StatusTag::new(p, "码率偏高").solid().warn());
+
+        // 状态标签：淡底、实底、自己给颜色的，一行对着一行；每行左边写明是哪一种。
+        let kind = |label: &'static str, items: Vec<AnyElement>| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .w(px(40.0))
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(p.text_muted)
+                        .child(label),
+                )
+                .child(tags(items))
+        };
+        let five = |solid: bool| {
+            let tag = |text, severity| {
+                let tag = StatusTag::new(p, text).severity(severity);
+                match solid {
+                    true => tag.solid(),
+                    false => tag,
+                }
+                .into_any_element()
+            };
+            vec![
+                tag("已取消", Severity::Neutral),
+                tag("已发货", Severity::Info),
+                tag("已完成", Severity::Ok),
+                tag("待付款", Severity::Warn),
+                tag("已作废", Severity::Danger),
+            ]
+        };
+        let own = |text, color| {
+            vec![
+                StatusTag::new(p, text).color(color).into_any_element(),
+                StatusTag::new(p, text)
+                    .solid()
+                    .color(color)
+                    .into_any_element(),
+            ]
+        };
+        let mut custom = Vec::new();
+        for (text, color) in [
+            ("草稿", rgb(0x7c3aed)),
+            ("待审", rgb(0x0891b2)),
+            ("归档", rgb(0x6b7280)),
+        ] {
+            custom.extend(own(text, color));
+        }
+        let solid = boxed(
+            div()
+                .p(px(12.0))
+                .flex_1()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(10.0))
+                .child(kind("淡底", five(false)))
+                .child(kind("实底", five(true)))
+                .child(kind("自定义", custom))
+                .into_any_element(),
+        );
+        let pieces = boxed(
+            div()
+                .p(px(12.0))
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(tags(vec![
+                    HudPill::new(p, "按空格键退出全屏").into_any_element(),
+                    HudPill::new(p, "已锁定")
+                        .icon(IconName::Lock.path())
+                        .into_any_element(),
+                    HudPill::new(p, "00:12:34")
+                        .icon(IconName::Timer.path())
+                        .into_any_element(),
+                ]))
+                .child(
+                    HudBar::new(p)
+                        .child("1920×1080")
+                        .child("60 fps")
+                        .child("6.0 Mbps"),
+                )
+                // 这一块舞台摆在应用背景色上，不是页面的底色：圆角外头那一小块得让舞台知道底下是什么颜色。
+                .child(
+                    div()
+                        .p(px(6.0))
+                        .max_w(px(340.0))
+                        .bg(p.app_bg)
+                        .rounded(p.r_sm)
+                        .child(
+                            div().h(px(56.0)).flex().flex_col().child(
+                                Stage::new(p, "stage-squeezed")
+                                    .backdrop(p.app_bg)
+                                    .picture(|w, h, _, _| scenery(w, h, true, None))
+                                    .top_left(HudPill::new(
+                                        p,
+                                        "这是一段放不下的长提示，看它怎么让位",
+                                    ))
+                                    .top_right(
+                                        HudPill::new(p, "00:12:34").icon(IconName::Timer.path()),
+                                    ),
+                            ),
+                        ),
+                )
+                .into_any_element(),
+        );
+        let slot = |caption: &'static str, card: HudCard| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(div().w(px(76.0)).h(px(108.0)).child(card))
+                .child(
+                    div()
+                        .w(px(76.0))
+                        .text_center()
+                        .text_xs()
+                        .text_color(p.text_faint)
+                        .child(caption),
+                )
+        };
+        let cards = boxed(
+            div()
+                .p(px(12.0))
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(10.0))
+                .child(slot(
+                    "没选中",
+                    HudCard::new(p, "摄像头")
+                        .icon(IconName::Camera.path())
+                        .hint("等待首帧"),
+                ))
+                .child(slot(
+                    "选中",
+                    HudCard::new(p, "桌面采集")
+                        .icon(IconName::Monitor.path())
+                        .hint("等待首帧")
+                        .selected(true),
+                ))
+                .child(slot(
+                    "提示用警示色",
+                    HudCard::new(p, "窗口采集")
+                        .icon(IconName::Image.path())
+                        .hint("窗口关了")
+                        .hint_color(p.warn),
+                ))
+                .into_any_element(),
+        );
+        // 内容长的页都摆在能滚的 sheet 里：窗口矮了能滚到头，滚动条常显、放得下时不露。
+        sheet(p, "stage-scroll")
+            .child(heading(p, "预览舞台"))
+            .child(
+                div()
+                    .max_w(px(1000.0))
+                    .text_sm()
+                    .text_color(p.text_muted)
+                    .child("预览舞台是一块深色的画框，画面摆在中间：画面按给的比例缩放、居中，出不了框，放不下的地方露出舞台的底色；没有画面时正中写一段话；遮罩盖满一层，点它本身报回调；小牌、提示、横栏钉在四个角和上下两条边上，同一条边上放几样就横着排，窄了长的先截断。"),
+            )
+            // 每栏的起步宽度和最小宽度一样：窗口窄了卡片换行，换了行还是按这个比例分。
+            .child(row(vec![
+                card(
+                    "横画面：两边露出舞台的底色",
+                    190.0,
+                    framed(156.0, wide),
+                )
+                .into_any_element(),
+                card(
+                    "竖画面：暗画面上压着实底的小牌",
+                    190.0,
+                    framed(156.0, tall),
+                )
+                .into_any_element(),
+                card(
+                    "遮罩：盖住画面，正中一块内容",
+                    190.0,
+                    framed(156.0, cover),
+                )
+                .into_any_element(),
+            ]))
+            .child(row(vec![
+                card(
+                    "没有画面：正中一段话",
+                    160.0,
+                    framed(148.0, waiting),
+                )
+                .into_any_element(),
+                card(
+                    "四个角和两条边都压了东西：同一条边上放几样就横着排",
+                    295.0,
+                    framed(148.0, everywhere),
+                )
+                .into_any_element(),
+                card(
+                    "铺满画框，圆角照样裁",
+                    140.0,
+                    framed(148.0, full),
+                )
+                .into_any_element(),
+            ]))
+            .child(row(vec![
+                card(
+                    "提示和横栏：窄了长的先截断",
+                    300.0,
+                    pieces,
+                )
+                .into_any_element(),
+                card(
+                    "占位块：没选中的和选中的并排",
+                    252.0,
+                    cards,
+                )
+                .into_any_element(),
+                card(
+                    "状态标签：淡底和实底对着排",
+                    364.0,
+                    solid,
+                )
+                .into_any_element(),
+            ]))
+            .into_any_element()
+    }
+}
+
+/// 「预览舞台」页里当画面用的图：白天的山或者夜里的山，按舞台算好的宽、高铺满。
+/// 颜色是这张样例画面自己的，不是构件的；真用的时候 `.picture(..)` 里给的是应用的一帧画面。
+fn scenery(across: Pixels, tall: Pixels, night: bool, name: Option<&'static str>) -> AnyElement {
+    let (sky_top, sky_bottom, orb, far, near, ink) = match night {
+        true => (
+            rgb(0x0a1030),
+            rgb(0x2b3d7c),
+            rgb(0xeef1f8),
+            rgb(0x17284e),
+            rgb(0x0a1526),
+            rgb(0xdfe8ff),
+        ),
+        false => (
+            rgb(0x7fc4f5),
+            rgb(0xe6f3ff),
+            rgb(0xffd66b),
+            rgb(0x8ccf8f),
+            rgb(0x3f9f5a),
+            rgb(0x10324a),
+        ),
+    };
+    let (w, h) = (f32::from(across), f32::from(tall));
+    let dot = |size: f32, x: f32, y: f32, color: Rgba| {
+        div()
+            .absolute()
+            .size(px(size))
+            .rounded_full()
+            .bg(color)
+            .left(px(x))
+            .top(px(y))
+    };
+    // 一座山是一个大圆，只露出顶上的一截。
+    let hill = |color: Rgba, across: f32, seen: f32, at: f32| {
+        div()
+            .absolute()
+            .size(px(across))
+            .rounded_full()
+            .bg(color)
+            .left(px(w * at - across / 2.0))
+            .bottom(px(seen - across))
+    };
+    let cloud = |x: f32, y: f32| {
+        div()
+            .absolute()
+            .w(px(h * 0.34))
+            .h(px(h * 0.09))
+            .rounded_full()
+            .bg(rgba(0xffffffd9))
+            .left(px(w * x))
+            .top(px(h * y))
+    };
+    div()
+        .w(across)
+        .h(tall)
+        .relative()
+        .overflow_hidden()
+        .bg(linear_gradient(
+            180.0,
+            linear_color_stop(sky_top, 0.0),
+            linear_color_stop(sky_bottom, 1.0),
+        ))
+        .when(night, |scene| {
+            scene
+                .child(dot(2.0, w * 0.1, h * 0.1, rgb(0xcdd8ff)))
+                .child(dot(2.0, w * 0.26, h * 0.2, rgb(0x9fb2ea)))
+                .child(dot(2.0, w * 0.4, h * 0.08, rgb(0xcdd8ff)))
+                .child(dot(2.0, w * 0.56, h * 0.16, rgb(0x9fb2ea)))
+                .child(dot(2.0, w * 0.88, h * 0.1, rgb(0xcdd8ff)))
+        })
+        .when(!night, |scene| {
+            scene
+                .child(cloud(w * 0.1, h * 0.12))
+                .child(cloud(w * 0.52, h * 0.14))
+        })
+        .child(match across < tall {
+            // 竖的画面窄，月亮挪到上头，不压着中间的字。
+            true => dot(h * 0.2, w * 0.74 - h * 0.1, h * 0.1, orb),
+            false => dot(h * 0.2, w * 0.82 - h * 0.1, h * 0.3, orb),
+        })
+        .child(hill(far, h * 2.6, h * 0.3, 0.74))
+        .child(hill(near, h * 3.2, h * 0.2, 0.22))
+        .when_some(name, |scene, name| {
+            scene.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(h * 0.4))
+                    .w_full()
+                    .text_center()
+                    .text_sm()
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .text_color(ink)
+                    .child(name),
+            )
+        })
+        .into_any_element()
 }
 
 /// 现在的排布，写成一行。
@@ -4254,6 +4725,7 @@ impl Gallery {
             Kind::Form,
             Kind::Page,
             Kind::Console,
+            Kind::Stage,
         ];
         *shared.pages.borrow_mut() = kinds
             .iter()
