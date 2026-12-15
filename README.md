@@ -10,6 +10,7 @@
 - **tabset**: a tab bar with a content frame — five built-in looks, tabs on any of the four sides, or your own look through `TabStyle`.
 - **table**: a record table for list pages — columns, a row count and cell renderers go in, selection, sorting and double-clicks come back out, with loading, empty and failed states on board.
 - **page**: page skeleton pieces — `PageHeader` (breadcrumbs, title, a status tag, right-aligned actions and a description line), `StatusTag` (five severities whose text is tuned to a 4.5:1 contrast on its own tint), `FilterBar` (search, filters, right-aligned actions, removable condition chips) and `StateView` (loading, empty, failed and ready looks for a panel that is not a table).
+- **console**: a log console — a row count and a line renderer go in; rows wrap instead of truncating, only the visible rows are painted, and the view follows the newest line until the user scrolls up (a "back to latest" button resumes).
 
 Run `cargo run --example gallery` to see every component in one window (add a page name such as `fields` to open on that page, `light` for the light theme, `split` for a layout with every dock open). The property panel page switches between the four layouts live.
 
@@ -38,6 +39,7 @@ anycms-gpui 是给 GPUI 桌面应用用的通用界面组件，只依赖 `gpui-k
 | [`tabset`](src/tabset/mod.rs) | 页签组：`TabSet`、页 `TabItem`、样式约定 `TabStyle`、内置样式 `TabVariant`、摆法 `TabPlacement` |
 | [`table`](src/table/mod.rs) | 列表表格：`RecordTable`、空状态 `RecordEmpty` |
 | [`page`](src/page/mod.rs) | 页面骨架：页头 `PageHeader`；状态标签 `StatusTag`、`Severity`；筛选条 `FilterBar`、条件条 `FilterChip`；页面状态 `StateView`、`LoadState` |
+| [`console`](src/console/mod.rs) | 日志控制台：`LogConsole`、级别 `LogLevel`、一行 `LogLine` |
 
 ## 调色板
 
@@ -46,6 +48,8 @@ anycms-gpui 是给 GPUI 桌面应用用的通用界面组件，只依赖 `gpui-k
 数值框、颜色框里借用的是 gpui-kit 的输入框，光标、选中的文字、下拉、开关、勾选框这些只有 gpui-kit 的主题管得到。`apply_kit_theme` 把调色板写给它，两边就对上了：启动时调一次，换主题时再调。不调也能用，只是那些地方跟着 gpui-kit 默认的主题走（深色的界面里会是浅色的输入框）。
 
 应用里直接用的 gpui-kit 按钮也跟着走。按钮每个变体读的是自己的一组颜色，`apply_kit_theme` 一并写了：`Primary`、`Link` 用强调色，`Secondary` 用次按钮色，`Danger`、`Warning`、`Success` 用 `danger_fill`、`warn`、`ok_fill`，悬停、按下各比底色深一档。调色板里没有信息色，`Button::Info` 还是 gpui-kit 自己的颜色。
+
+[日志控制台](#日志控制台)的底色是调色板的 `log_bg`，库里读它的只有这一个构件。
 
 gpui-kit 的表格（[列表表格](#列表表格)包的就是它）读的是自己的一组颜色，`apply_kit_theme` 也一并写了：底是面板色，表头是行色，行线取 `border`；悬停的行是灰底，选中的行是强调色的淡底（深色掺 18%；浅色的白底上淡得快，掺 28%），两种分得开；骨架条、拖列时的提示线也取自调色板。滚动条不归它管，轨道和滑块是 gpui-kit 按深浅主题自带的颜色。
 
@@ -576,6 +580,48 @@ StateView::new(p, "order-detail", LoadState::Failed)
 - **占满外层给的地方**：和 `RecordTable` 一样，弹性容器（`div().flex().flex_col()`）里是剩下的那一块，定高的容器里是整个容器，空状态和转圈在里头居中。外层不定高（摆在会滚的页面里）时，默认的转圈那一块至少 120 高。
 - **骨架条的颜色** gpui-kit 读主题的 `skeleton`，`apply_kit_theme` 把它写成了 `button_bg`；自己画骨架时给 `Skeleton` 加 `.bg(p.button_bg)`，不调 `apply_kit_theme` 也对得上。
 - 元素 id：`id` 是外层，加载中那一块是它加 `-loading`；没数据、出错和「重试」按钮是 `RecordEmpty` 自己的 id 和它加 `-action`。
+
+## 日志控制台
+
+`LogConsole` 是运行日志、推流日志、任务输出这类一行一条的文字的那块：运行中不断有新行，要看最新的，也要能翻回去找。底下是 gpui 的 `list`（行高可以不一样、只画看得见的行），数据是应用的，和 `RecordTable` 一样每帧给行数和一个取行的闭包；贴着最新的一行、长的行换行、常显的滚动条都带着。
+
+```rust
+use anycms_gpui::{LogConsole, LogLine, LogLevel};
+
+LogConsole::new(p, "run-log")
+    .rows(entries.len())
+    .line(|ix| LogLine::new(entries[ix].level, entries[ix].message.clone()).time(&entries[ix].timestamp))
+    .follow(true)                        // 贴着最新的一行，默认就开着
+    .empty("暂无运行日志")
+    .actions([clear_button, copy_button])
+```
+
+![日志控制台](docs/screenshots/console.png)
+
+| 写法 | 意思 |
+| --- | --- |
+| `LogConsole::new(palette, "run-log")` | 一块空的控制台，`id` 在窗口里唯一。默认贴着最新的一行 |
+| `.rows(n)` | 有几行。每帧问一次，行数变了列表跟着改：多了接在后面，少了截掉，清空了从头来 |
+| `.line(f)` | 怎么取一行：`f(行)` 给出一个 `LogLine`。每帧只对看得见的行调，一万行也不卡 |
+| `.follow(true)` | 贴着最新的一行：视图在最底下时来了新行就跟着滚到底；用户往上翻了就不跟，右下角出「回到最新」，点了滚回最底下并继续跟；自己翻回最底下也一样继续跟。默认开着；关了来了新行不动、也没有那颗按钮 |
+| `.batch(标记)` | 换了一批数据的标记：换了筛选条件的时候值就变，列表整个重来，量过的行高和列宽归零，贴底的回到最底下 |
+| `.empty("暂无运行日志")` | 一行都没有的时候居中写的一句话；不给就什么都不画 |
+| `.actions([清空, 复制])` | 顶上一条工具栏，按钮靠右，从左到右，gpui-kit 的 `Button`（多半是 `.small()` 的）。不给就没有工具栏 |
+| `.back_to_latest("回到最新")` | 「回到最新」那颗按钮上的字 |
+| `.font_family("Menlo")` | 等宽字体的名字；默认取 gpui-kit 主题的 `mono_font_family` |
+| `LogLine::new(LogLevel::Warn, "码率偏高").time("12:34:56")` | 一行：级别、文字、可选的时间。`LogLine::trace` / `debug` / `info` / `warn` / `error` 是同名的简写；`.label("警告")` 让级别那一格写别的字，不给是级别的名字 |
+| `LogLevel::Trace`、`Debug`、`Info`、`Warn`、`Error` | 五种级别。级别那一格的字色跟级别走：出错 `danger`、警告 `warn`、信息正文色、调试 `text_muted`、跟踪比 `text_faint` 再淡一档。`LogLevel::name` 是画出来的名字，`LogLevel::color` 是那种颜色，`LogLevel::all` 是全部五种 |
+
+其余的：
+
+- **一行是「时间 级别 文字」**，等宽字体：时间是淡的，级别着色，文字是正文色。时间、级别两列一样宽（按见过的最宽的留，只长不缩；没有时间的行也照着留空），各行的文字对得齐；文字长了换行，不出界，时间和级别待在第一行上。
+- **只画看得见的行**：没量过的行先按一行高估，滚动条一开始就是对的，滚到了再量，所以行数再多也不卡。
+- **占满外层给的地方**：弹性容器（`div().flex().flex_col()`）里是剩下的那一块，定高的容器里是整个容器；内容比地方短的时候从顶上排起。外层既不定高、也不是弹性容器的话，列表没有高度，只剩工具栏。
+- **底色是调色板的 `log_bg`**，一圈 `border` 的边、`r_md` 的圆角；滚动条细、灰，滑块是 `text_faint`，常显。
+- **构件自己记着的**只有滚动位置、每行量过的高度和两列的宽度，按 `id` 存在窗口里。筛选、搜索由应用做：过滤完把行数和闭包给进来，换了条件记得换 `batch`。
+- 元素 id：滚动区是 `{id}-list`，工具栏是 `{id}-toolbar`，空状态是 `{id}-empty`，「回到最新」是 `{id}-latest`，行是 `{id}-row-序号`，行里的三格各加 `-time`、`-level`、`-text`，无头测试里按这个找。
+
+截图里工具栏上的按钮是 gallery 自己的 gpui-kit 按钮；底下「空的」「窄的」两块也是 gallery 摆的样例。
 
 ## 约定
 

@@ -14,14 +14,14 @@ use std::{cell::RefCell, rc::Rc};
 
 use anycms_gpui::{
     BarAnchor, BarStyle, DockPlacement, FIELD_GAP, FilterBar, FloatablePanel, FloatingContent,
-    FloatingEvent, FloatingWindow, FormFooter, FrameStyle, LoadState, PageHeader, Palette, Portal,
-    PortalDock, PortalLayout, PortalPanel, PortalTarget, PropertyEmpty, PropertyFilter,
-    PropertyHeader, PropertyPanel, PropertySearch, PropertySections, PropertyStyle, RecordEmpty,
-    RecordTable, Severity, StateView, StatusTag, TabItem, TabLook, TabPlacement, TabSet, TabStyle,
-    TabVariant, angle_field, apply_kit_theme, color_field, color_wheel, field_row,
-    format_hex_color, icon_choice, number_field, property_check, property_group, property_pair,
-    property_panel, property_row, property_switch, secret_field, segmented, select_field,
-    slider_field, text_field, toggle_field,
+    FloatingEvent, FloatingWindow, FormFooter, FrameStyle, LoadState, LogConsole, LogLine,
+    PageHeader, Palette, Portal, PortalDock, PortalLayout, PortalPanel, PortalTarget,
+    PropertyEmpty, PropertyFilter, PropertyHeader, PropertyPanel, PropertySearch, PropertySections,
+    PropertyStyle, RecordEmpty, RecordTable, Severity, StateView, StatusTag, TabItem, TabLook,
+    TabPlacement, TabSet, TabStyle, TabVariant, angle_field, apply_kit_theme, color_field,
+    color_wheel, field_row, format_hex_color, icon_choice, number_field, property_check,
+    property_group, property_pair, property_panel, property_row, property_switch, secret_field,
+    segmented, select_field, slider_field, text_field, toggle_field,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Placement;
@@ -35,11 +35,12 @@ use gpui_kit::component::table::{Column, ColumnSort};
 use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement, ParentElement, Render,
-    RenderOnce, Rgba, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled as _, Subscription, TaskExt as _, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    div, point, px, relative, rgb, size, transparent_black,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, ElementId,
+    Entity, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement, Render, RenderOnce, Rgba, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, TaskExt as _,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, px, relative, rgb, size,
+    transparent_black,
 };
 
 /// 深色的一套。
@@ -206,6 +207,7 @@ enum Kind {
     Table,
     Form,
     Page,
+    Console,
     Log,
     /// 用代码临时加进来的一块面板。
     Note(u32),
@@ -224,6 +226,7 @@ impl Kind {
             Kind::Table => "table",
             Kind::Form => "form",
             Kind::Page => "page",
+            Kind::Console => "console",
             Kind::Log => "log",
             Kind::Note(_) => "note",
         }
@@ -241,6 +244,7 @@ impl Kind {
             Kind::Table => "列表页".into(),
             Kind::Form => "表单".into(),
             Kind::Page => "页面骨架".into(),
+            Kind::Console => "日志控制台".into(),
             Kind::Log => "日志".into(),
             Kind::Note(n) => format!("新面板 {n}"),
         }
@@ -575,6 +579,91 @@ fn demo_orders() -> Vec<Order> {
             }
         })
         .collect()
+}
+
+/// 「日志控制台」那一页的运行日志：一个推流任务的，编到第几秒了。
+struct ConsoleLog {
+    lines: Vec<LogLine>,
+    /// 日志里的时间走到第几秒，新来的行接着写。
+    seconds: usize,
+}
+
+impl ConsoleLog {
+    /// 一打开就有的几行：五种级别、一条很长的会换行的、带时间的。
+    fn new() -> Self {
+        let long = "这一条特别长：推流过程中编码器报告了一次码率协商的细节，包括目标码率、最小和最大码率、关键帧间隔、"
+            .repeat(4);
+        let lines = vec![
+            LogLine::info("推流开始：rtmp://push.example.com/live/stream-01，视频 1920×1080 @ 30 fps，音频 AAC 48 kHz")
+                .time("00:00:01"),
+            LogLine::debug("编码器就绪：x264 preset=veryfast，码率上限 6 Mbps，关键帧间隔 2 秒")
+                .time("00:00:02"),
+            LogLine::warn("码率偏高（6.4 Mbps），已经按上限 6 Mbps 压回去").time("00:00:03"),
+            LogLine::trace("连接保活：每 5 秒发一次，RTT 23 ms"),
+            LogLine::error("推流断开：服务器返回 503，5 秒后重连").time("00:00:05"),
+            LogLine::info("重连成功，在线观看 1,204 人").time("00:00:06"),
+            LogLine::info(long).time("00:00:07"),
+            LogLine::info("推流正常").time("00:00:08"),
+        ];
+        Self { lines, seconds: 8 }
+    }
+
+    fn time(&self) -> String {
+        format!(
+            "{:02}:{:02}:{:02}",
+            self.seconds / 3600,
+            self.seconds / 60 % 60,
+            self.seconds % 60
+        )
+    }
+
+    /// 来几行新的：多半是信息，隔几行夹一条别的级别。
+    fn push(&mut self, count: usize) {
+        for _ in 0..count {
+            self.seconds += 1;
+            let n = self.seconds;
+            let line = match n % 10 {
+                3 => LogLine::debug("编码统计：丢帧 0，平均量化参数 23.1"),
+                5 => LogLine::trace(format!("心跳：发送 keepalive，RTT {} ms", 18 + n % 9)),
+                7 => LogLine::warn("码率波动到 6.3 Mbps，已经压回上限"),
+                9 => LogLine::error("网络抖动，重发了一个关键帧"),
+                _ => LogLine::info(format!(
+                    "推流正常，码率 {}.{} Mbps，在线 {} 人",
+                    5 + n % 2,
+                    n % 10,
+                    1_200 + n * 3
+                )),
+            };
+            self.lines.push(line.time(self.time()));
+        }
+    }
+
+    fn clear(&mut self) {
+        self.lines.clear();
+    }
+
+    /// 复制出去的文本：一行一条，时间、级别、文字用空格隔开。
+    fn text(&self) -> String {
+        self.lines
+            .iter()
+            .map(|line| {
+                let time = line.time.clone().unwrap_or_else(|| "        ".into());
+                format!("{time} {} {}", line.level.name(), line.text)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+/// 「日志控制台」页上窄的那个样例：看长行在窄框里怎么换行。
+fn narrow_log() -> Vec<LogLine> {
+    vec![
+        LogLine::warn("码率偏高，已经压回 6 Mbps").time("00:00:03"),
+        LogLine::info("这是一条放不下的长行，看它在窄框里怎么换行、不出界，时间、级别还是对得齐的")
+            .time("00:00:04"),
+        LogLine::error("推流断开").time("00:00:05"),
+        LogLine::info("重连成功").time("00:00:06"),
+    ]
 }
 
 fn order_columns() -> Vec<Column> {
@@ -921,6 +1010,8 @@ struct Page {
     orders: Orders,
     /// 「表单」那一页：一张新建订单的表单。
     order: OrderForm,
+    /// 「日志控制台」那一页的运行日志。
+    console: ConsoleLog,
     /// 每一块样式各自选中的是第几页。
     picked: [usize; TAB_BLOCKS],
     /// 加过几页，给新页签起名用。
@@ -1059,6 +1150,7 @@ impl Page {
             tabs: demo_tabs(),
             orders: Orders::new(),
             order: OrderForm::new(),
+            console: ConsoleLog::new(),
             picked: [0; TAB_BLOCKS],
             added: 0,
             samples: Samples {
@@ -1186,6 +1278,7 @@ impl Render for Page {
             Kind::Table => self.table_page(cx),
             Kind::Form => self.form_page(window, cx),
             Kind::Page => self.page_page(cx),
+            Kind::Console => self.console_page(cx),
             Kind::Log => div()
                 .size_full()
                 .child(self.shared.log.clone())
@@ -3880,6 +3973,132 @@ fn add_notes(
     n
 }
 
+impl Page {
+    /// 「日志控制台」：一个推流任务的运行日志占大半页，工具栏能加行、清空、复制；再摆一个空的、一个窄的样例。
+    fn console_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.shared.palette();
+        let lines = Rc::new(self.console.lines.clone());
+        let count = lines.len();
+        let copy = cx.listener(|this, _: &ClickEvent, _, cx| {
+            let text = this.console.text();
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            let copied = this.console.lines.len();
+            this.shared.note(format!("复制了 {copied} 行日志"), cx);
+            cx.notify();
+        });
+        let main = div()
+            .id("console-main")
+            .flex_1()
+            .min_h(px(160.0))
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(
+                LogConsole::new(p, "console-log")
+                    .rows(count)
+                    .line({
+                        let lines = Rc::clone(&lines);
+                        move |ix| lines[ix].clone()
+                    })
+                    .follow(true)
+                    .empty("暂无运行日志")
+                    .actions([
+                        Button::new("console-add")
+                            .small()
+                            .outline()
+                            .label("来一条")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.console.push(1);
+                                cx.notify();
+                            })),
+                        Button::new("console-add-100")
+                            .small()
+                            .outline()
+                            .label("来 100 条")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.console.push(100);
+                                cx.notify();
+                            })),
+                        Button::new("console-clear")
+                            .small()
+                            .outline()
+                            .label("清空")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.console.clear();
+                                cx.notify();
+                            })),
+                        Button::new("console-copy")
+                            .small()
+                            .outline()
+                            .label("复制")
+                            .on_click(copy),
+                    ]),
+            );
+        let narrow = Rc::new(narrow_log());
+        let narrow_count = narrow.len();
+        let caption = |text: &'static str| div().text_xs().text_color(p.text_muted).child(text);
+        let samples = div()
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(200.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(caption("空的：一行都没有时写的一句话"))
+                    .child(
+                        div().h(px(120.0)).w_full().child(
+                            LogConsole::new(p, "console-empty")
+                                .rows(0)
+                                .empty("暂无运行日志"),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(300.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(caption("窄的：长的行换行，不出界"))
+                    .child(
+                        div().h(px(120.0)).w_full().child(
+                            LogConsole::new(p, "console-narrow")
+                                .rows(narrow_count)
+                                .line({
+                                    let narrow = Rc::clone(&narrow);
+                                    move |ix| narrow[ix].clone()
+                                })
+                                .follow(true),
+                        ),
+                    ),
+            );
+        div()
+            .size_full()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .p(px(16.0))
+            .text_color(p.text_primary)
+            .child(heading(p, "日志控制台"))
+            .child(para(
+                p,
+                "LogConsole 给它行数和一个取行的闭包，一行是「时间 级别 文字」，等宽字体。贴着最新的一行：往上翻了右下角出「回到最新」，点了回去接着跟；长的行换行、不出界；只画看得见的行，一万行也不卡。工具栏上的按钮是应用自己的。".into(),
+            ))
+            .child(main)
+            .child(samples)
+            .into_any_element()
+    }
+}
+
 /// 现在的排布，写成一行。
 fn describe(portal: &Portal, cx: &App) -> String {
     let docks = [DockPlacement::Left, DockPlacement::Bottom]
@@ -4034,6 +4253,7 @@ impl Gallery {
             Kind::Table,
             Kind::Form,
             Kind::Page,
+            Kind::Console,
         ];
         *shared.pages.borrow_mut() = kinds
             .iter()

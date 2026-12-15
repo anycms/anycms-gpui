@@ -13,7 +13,7 @@
 //! `props` 是属性面板（排版、样式、分节开合、搜索，表单用的必填标记、出错说明和提交栏），`floating` 是可浮出的面板，
 //! `portal` 是可以自由划分的区域（里面的面板也能浮出去），`tabset` 是页签组，
 //! `table` 是列表表格（底下是 gpui-kit 的表格，加载、没数据、排序、选中都包好了），
-//! `page` 是页面骨架（页头、状态标签、筛选条、页面状态）。
+//! `page` 是页面骨架（页头、状态标签、筛选条、页面状态），`console` 是日志控制台（只画看得见的行、贴着最新、长的行换行）。
 //!
 //! 一个属性面板（[`PropertyPanel`]）：顶上是选中对象的标题和搜索框，下面一节一节可折叠的分节，
 //! 每节里是「名称 + 控件」的行；样子由 [`PropertyStyle`] 定，四套现成的（游戏引擎的检查器、设计工具、
@@ -62,6 +62,7 @@
 //! }
 //! ```
 
+pub mod console;
 mod empty;
 pub mod fields;
 pub mod floating;
@@ -72,6 +73,7 @@ pub mod props;
 pub mod table;
 pub mod tabset;
 
+pub use console::{LogConsole, LogLevel, LogLine};
 pub use fields::{
     COLOR_WHEEL_RING, COLOR_WHEEL_SIZE, COLOR_WHEEL_SQUARE, ColorField, ColorWheel, ColorWheelHit,
     ColorWheelZone, DIAL_SIZE, FIELD_GAP, FIELD_HEIGHT, FIELD_LABEL_WIDTH, FIELD_NUMBER_WIDTH,

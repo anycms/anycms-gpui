@@ -81,8 +81,8 @@ type SortHandler = Rc<dyn Fn(usize, ColumnSort, &mut Window, &mut App)>;
 /// 空状态上那个按钮点了调的。
 type Click = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// 一批数据的标记：换了一批（翻到另一页、换了筛选条件）值就变。
-trait Batch: 'static {
+/// 一批数据的标记：换了一批（翻到另一页、换了筛选条件）值就变。日志控制台也用它。
+pub(crate) trait Batch: 'static {
     fn as_any(&self) -> &dyn std::any::Any;
     fn same(&self, other: &dyn Batch) -> bool;
 }
