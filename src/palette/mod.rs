@@ -142,7 +142,7 @@ impl Palette {
     }
 }
 
-/// 让 gpui-kit 自带构件（输入框的光标和选区、开关、下拉、滑杆、提示、按钮）的配色和这份调色板一致。
+/// 让 gpui-kit 自带构件（输入框的光标和选区、开关、下拉、滑杆、提示、按钮、表格）的配色和这份调色板一致。
 ///
 /// 输入框里闪烁的光标、选中的文字底色只有 gpui-kit 的主题管得了，`fields` 里借用它输入框的构件
 /// 因此跟着主题走。gpui-kit 的按钮每个变体读自己的一组颜色，这里一并写上；调色板里没有信息色，
@@ -257,6 +257,29 @@ pub fn apply_kit_theme(palette: Palette, cx: &mut App) {
         theme.switch_thumb = palette.accent_text.into();
         theme.slider_bar = palette.accent_bg.into();
         theme.slider_thumb = palette.accent_bg.into();
+
+        // gpui-kit 的表格读自己的一组颜色，默认值是装主题的时候从它自己的底色、强调色里兑出来的，
+        // 不跟调色板走。悬停的行是灰底，选中的行是强调色的淡底，两种分得开；骨架屏和拖动列的
+        // 提示线也在这儿。滚动条不在这儿管：轨道和滑块是 gpui-kit 按深浅主题自带的颜色。
+        // 选中的行在浅色主题里掺得多一些：强调色铺在白底上淡得快，掺 18% 和悬停的灰底一样亮，
+        // 分不出来；深色里 18% 就够。
+        let selected = match palette.dark {
+            true => 0.18,
+            false => 0.28,
+        };
+        theme.table = palette.panel_bg.into();
+        theme.table_head = palette.row_bg.into();
+        theme.table_head_foreground = palette.text_muted.into();
+        theme.table_foot = palette.row_bg.into();
+        theme.table_foot_foreground = palette.text_muted.into();
+        theme.table_even = Palette::tint(palette.row_bg, 0.5).into();
+        theme.table_hover = palette.button_hover_bg.into();
+        theme.table_active = Palette::tint(palette.accent_bg, selected).into();
+        theme.table_active_border = palette.accent_bg.into();
+        theme.table_row_border = palette.border.into();
+        theme.drag_border = palette.accent_bg.into();
+        theme.drop_target = Palette::tint(palette.accent_bg, 0.2).into();
+        theme.skeleton = palette.button_bg.into();
 
         theme.radius = palette.r_md;
         theme.radius_lg = palette.r_lg;

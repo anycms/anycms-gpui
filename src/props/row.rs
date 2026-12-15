@@ -1,4 +1,6 @@
 //! 属性面板的行：名称加控件，行上还能挂说明、缩进、行首的开关、行尾的按钮。
+//! 给表单用的两样也在这儿：必填的标记（`required`）和填错了的样子（`invalid`：名称变警示色，
+//! 控件下面一行说明；控件自己的红框由控件画，见 `fields` 里的 `invalid`）。
 //! 行一般不单独建，从分节上 `row` 下来：样式和 id 都由分节带着。
 
 use gpui_kit::component::checkbox::Checkbox;
@@ -6,7 +8,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, SharedString, Styled, TestSupportExt as _, Window, div, px,
+    RenderOnce, SharedString, Styled, TestSupportExt as _, Window, div, px, svg,
 };
 
 use crate::palette::Palette;
@@ -52,9 +54,15 @@ pub(crate) struct RowData {
     tools: Vec<RowTool>,
     keywords: SharedString,
     dimmed: bool,
+    required: bool,
+    /// 填错了的说明；`None` 是没错。
+    error: Option<SharedString>,
     /// 画在这一行后面的内容：分割线、一块预览。
     after: Vec<AnyElement>,
 }
+
+/// 必填标记的边长。
+const MARK: f32 = 10.0;
 
 struct RowTool {
     icon: SharedString,
@@ -77,6 +85,8 @@ impl RowData {
             tools: Vec::new(),
             keywords: SharedString::default(),
             dimmed: false,
+            required: false,
+            error: None,
             after: Vec::new(),
         }
     }
@@ -97,6 +107,7 @@ impl RowData {
         let style = cx.style;
         let left = px(cx.left + self.indent as f32 * 12.0);
         let stacked = self.layout.unwrap_or(style.rows) == RowLayout::Stacked;
+        let failed = self.error.is_some();
         let label_id = named(cx.prefix, &format!("-row-{}-label", self.key));
         let label = div()
             .id(label_id)
@@ -105,8 +116,47 @@ impl RowData {
             .min_w(px(0.0))
             .truncate()
             .text_sm()
-            .text_color(p.text_muted)
+            .text_color(match failed {
+                true => p.danger,
+                false => p.text_muted,
+            })
             .child(self.label.clone());
+        // 必填的标记排在名称前面，自己不收缩：名称再长，让出地方的是名称自己的尾巴。
+        let mark = (self.required && !self.label.is_empty()).then(|| {
+            div()
+                .id(named(cx.prefix, &format!("-row-{}-required", self.key)))
+                .test_support()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .child(
+                    svg()
+                        .path(style.icons.required.clone())
+                        .size(px(MARK))
+                        .text_color(p.danger),
+                )
+        });
+        // 出错说明排在控件下面，图标对着第一行字；说明长了换行。
+        let error = self.error.map(|message| {
+            div()
+                .id(named(cx.prefix, &format!("-row-{}-error", self.key)))
+                .test_support()
+                .flex()
+                .items_start()
+                .gap(px(4.0))
+                .pt(px(3.0))
+                .text_xs()
+                .text_color(p.danger)
+                .child(
+                    svg()
+                        .path(style.icons.invalid.clone())
+                        .flex_shrink_0()
+                        .size(px(12.0))
+                        .mt(px(1.0))
+                        .text_color(p.danger),
+                )
+                .child(div().flex_1().min_w(px(0.0)).child(message))
+        });
         let named_label = named(cx.prefix, &format!("-row-{}", self.key));
         let tools: Vec<_> = self
             .tools
@@ -159,6 +209,7 @@ impl RowData {
                         .items_center()
                         .gap(px(6.0))
                         .children(self.leading)
+                        .children(mark)
                         .child(label)
                         .children(tools),
                 )
@@ -170,20 +221,23 @@ impl RowData {
                         .flex_row()
                         .items_center()
                         .child(self.control),
-                );
+                )
+                .children(error);
         } else {
             // 有名称的话按钮排在名称后面（Unreal 的做法）：各行的控件一样宽，右边对得齐。
             let labeled = !self.label.is_empty();
-            let (label, trailing) = match labeled {
+            let (column, trailing) = match labeled {
                 true => (
                     Some(
                         div()
                             .w(px(style.label_width))
                             .flex_shrink_0()
+                            .min_h(px(CONTROL))
                             .flex()
                             .flex_row()
                             .items_center()
                             .gap(px(2.0))
+                            .children(mark)
                             .child(label)
                             .children(tools),
                     ),
@@ -191,22 +245,50 @@ impl RowData {
                 ),
                 false => (None, Some(tools)),
             };
+            // 控件和它底下的出错说明排成一列。控件区定成一行高：输入框自带的内边距会把它撑高，
+            // 不定高就压到上下行上。
             row = row
-                .children(self.leading)
-                .children(label)
-                // 控件区定成一行高：输入框自带的内边距会把它撑高，不定高就压到上下行上。
+                // 出了错控件那一列往下长：这一行改成顶对齐，名称、行首和行尾的东西都定成一行高，
+                // 还对着控件，不会跑到整行的正中。没出错的话照旧居中。
+                .when(failed, |row| row.items_start())
+                .children(self.leading.map(|leading| {
+                    div()
+                        .flex_shrink_0()
+                        .min_h(px(CONTROL))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .child(leading)
+                }))
+                .children(column)
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(CONTROL))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .child(self.control),
+                        )
+                        .children(error),
+                );
+            if let Some(trailing) = trailing {
+                row = row.child(
+                    div()
+                        .flex_shrink_0()
                         .h(px(CONTROL))
                         .flex()
                         .flex_row()
                         .items_center()
-                        .child(self.control),
+                        .gap(px(8.0))
+                        .children(trailing),
                 );
-            if let Some(trailing) = trailing {
-                row = row.children(trailing);
             }
         }
         let mut block = div()
@@ -289,6 +371,17 @@ impl PropertyRow {
     /// 搜索时多匹配几个词。
     pub fn keywords(self, keywords: impl Into<SharedString>) -> Self {
         self.edit(|row| row.keywords = keywords.into())
+    }
+
+    /// 必填：名称前面一颗星号。图标取自样式的 `PropertyIcons::required`，想换成别的样子在那里改。
+    pub fn required(self) -> Self {
+        self.edit(|row| row.required = true)
+    }
+
+    /// 这一行填错了：名称变成警示色，控件底下写上说明；`None` 是没错。
+    /// 控件自己的红框由控件画（`text_field(..).invalid(true)` 这些），这一行只管名称和说明。
+    pub fn invalid(self, message: Option<impl Into<SharedString>>) -> Self {
+        self.edit(move |row| row.error = message.map(Into::into))
     }
 
     /// 行尾的图标按钮，鼠标停在这一行上才出来。

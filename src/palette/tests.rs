@@ -71,7 +71,35 @@ fn kit_theme_takes_its_colours_from_the_palette() {
             assert_ne!(hex(thumb), hex(track), "圆钮要和{state}着的轨道分得开");
         }
     });
-    // 换成浅色，模式和颜色都跟着换。
+    // gpui-kit 的表格读自己的一组颜色：表头、行线、悬停跟着调色板走，选中的行是强调色的淡底，
+    // 和悬停的灰底分得开。表格画的时候读的是 tokens，它也得跟上。
+    cx.update(|cx| {
+        use gpui_kit::Hsla;
+        use gpui_kit::component::theme::Theme;
+        let theme = Theme::global(cx);
+        assert_eq!(hex(theme.table.into()), 0x1c2028);
+        assert_eq!(hex(theme.table_head.into()), 0x232833);
+        assert_eq!(hex(theme.table_head_foreground.into()), 0x9aa4b4);
+        assert_eq!(hex(theme.table_row_border.into()), 0x2d3340);
+        assert_eq!(hex(theme.drag_border.into()), 0x2c70e6);
+        assert_eq!(hex(theme.skeleton.into()), 0x232833);
+        // 滚动条不在这儿改。画的时候轨道的透明度是直接换成可见度的，带一点颜色都会铺成实色的一条。
+        let track = theme.scrollbar;
+        assert_eq!(track.a, 0.0);
+        let active: Rgba = theme.table_active.into();
+        assert_eq!(
+            (hex(active), active.a),
+            (0x2c70e6, 0.18),
+            "选中的行是强调色掺了 18% 的底"
+        );
+        assert_ne!(hex(active), hex(theme.table_hover.into()));
+        let hover: Hsla = palette.button_hover_bg.into();
+        assert_eq!(theme.tokens.table_hover.color, hover);
+        assert_eq!(theme.tokens.table_head.color, palette.row_bg.into());
+        assert_eq!(theme.tokens.table_active.color, theme.table_active);
+    });
+    // 换成浅色，模式和颜色都跟着换。选中的行掺得比深色多：浅色里强调色淡得快，掺少了和悬停的
+    // 灰底一样亮。
     let light = Palette {
         dark: false,
         app_bg: rgb(0xf4f5f7),
@@ -83,6 +111,13 @@ fn kit_theme_takes_its_colours_from_the_palette() {
         let theme = Theme::global(cx);
         assert!(!theme.is_dark());
         assert_eq!(hex(theme.background.into()), 0xf4f5f7);
+        let active: Rgba = theme.table_active.into();
+        assert_eq!(
+            (hex(active), active.a),
+            (0x2c70e6, 0.28),
+            "浅色里选中的行是强调色掺了 28% 的底"
+        );
+        assert_eq!(theme.tokens.table_active.color, theme.table_active);
     });
 }
 

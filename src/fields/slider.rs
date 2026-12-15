@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui_kit::base::FocusableExt as _;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{
     Sizable as _, Size,
@@ -16,7 +17,7 @@ use gpui_kit::{
 };
 
 use super::number::{clamp_to_step, format_field_value, parse_field_value};
-use super::{FIELD_NUMBER_WIDTH, field_row, part};
+use super::{FIELD_NUMBER_WIDTH, field_row, invalid_focus, invalid_ring, kit_radius, part};
 use crate::palette::Palette;
 
 pub type SliderHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
@@ -35,6 +36,7 @@ pub struct SliderField {
     disabled: bool,
     bare: bool,
     sync_while_focused: bool,
+    invalid: bool,
     on_change: SliderHandler,
 }
 
@@ -63,6 +65,7 @@ pub fn slider_field(
         disabled: false,
         bare: false,
         sync_while_focused: false,
+        invalid: false,
         on_change: Rc::new(on_change),
     }
 }
@@ -85,6 +88,12 @@ impl SliderField {
     /// 只有滑杆和数值框，不带名称列：放进属性面板的行里（`PropertyRow`），名称由那一行写。
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// 数值填错了：右边的数值框描成警示色，滑杆本身不动。说明文字由外面的行写（`PropertyRow::invalid`）。
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
         self
     }
 }
@@ -150,10 +159,10 @@ impl RenderOnce for SliderField {
         });
         state.read(cx).disabled.set(self.disabled);
         let input = state.read(cx).input.clone();
+        let focused = input.focus_handle(cx).is_focused(window);
         input.update(cx, |input, cx| {
             let current = input.value();
             let wanted = SharedString::from(format_field_value(value, step));
-            let focused = input.focus_handle(cx).is_focused(window);
             if current != wanted && (!focused || self.sync_while_focused) {
                 input.set_value(wanted, window, cx);
             }
@@ -179,13 +188,40 @@ impl RenderOnce for SliderField {
                     .bg(self.palette.accent_bg)
                     .text_color(self.palette.accent_bg),
             )
+            // 数值框外面包一层来放红框：这一层和输入框一样大，红框正好盖在输入框自己的边框上。
             .child(
-                Input::new(&input)
-                    .id(ElementId::Name(part(&self.id.clone(), "-input")))
-                    .with_size(Size::Small)
-                    .w(px(FIELD_NUMBER_WIDTH))
+                div()
+                    .relative()
                     .flex_shrink_0()
-                    .disabled(self.disabled),
+                    .w(px(FIELD_NUMBER_WIDTH))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(
+                        Input::new(&input)
+                            .id(ElementId::Name(part(&self.id.clone(), "-input")))
+                            .with_size(Size::Small)
+                            .flex_1()
+                            .min_w(px(0.0))
+                            // gpui-kit 的焦点环是主题色的，套在红框外面像两圈；换成自己的。
+                            .when(self.invalid, |input| input.focus_ring(false))
+                            .disabled(self.disabled),
+                    )
+                    .when(self.invalid, |slot| {
+                        slot.child(invalid_ring(
+                            part(&self.id, "-invalid"),
+                            kit_radius(cx),
+                            self.palette.danger,
+                        ))
+                    })
+                    .when(self.invalid && focused, |slot| {
+                        slot.children(invalid_focus(
+                            part(&self.id, "-focus"),
+                            kit_radius(cx),
+                            self.palette.danger,
+                            cx,
+                        ))
+                    }),
             )
             .when_some(self.suffix.clone(), |d, suffix| {
                 d.child(

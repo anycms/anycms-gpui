@@ -1,5 +1,6 @@
-//! 属性面板：顶上一块固定的（选中对象的标题、搜索框），下面一根滚动的列，一节一节排下去。
-//! 面板认得分节，节与节之间按样式铺细线或留空；别的元素原样放进去。
+//! 属性面板：顶上一块固定的（选中对象的标题、搜索框），下面一根滚动的列，一节一节排下去，
+//! 最底下还可以再固定一块（表单的提交栏）。面板认得分节，节与节之间按样式铺细线或留空；
+//! 别的元素原样放进去。
 
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::{
@@ -8,6 +9,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, px, svg, transparent_black,
 };
 
+use crate::empty::empty_block;
 use crate::palette::Palette;
 
 use super::{
@@ -43,6 +45,8 @@ pub struct PropertyPanel {
     /// 顶上固定不滚动的：标题、搜索框。
     top: Vec<AnyElement>,
     pub(crate) children: Vec<PanelChild>,
+    /// 底上固定不滚动的：表单的提交栏。
+    footer: Option<AnyElement>,
 }
 
 impl PropertyPanel {
@@ -55,6 +59,7 @@ impl PropertyPanel {
             background: None,
             top: Vec::new(),
             children: Vec::new(),
+            footer: None,
         }
     }
 
@@ -80,6 +85,14 @@ impl PropertyPanel {
     pub fn content(mut self, element: impl IntoElement) -> Self {
         self.children
             .push(PanelChild::Custom(element.into_any_element()));
+        self
+    }
+
+    /// 底上固定的一块，不跟着上面的列滚，上沿一条细线：表单的提交栏放这儿（`FormFooter`）。
+    /// 上下的留白由放进来那块自己定，左右的留白和分节标题对齐。
+    /// 和 [`Self::header`]、[`Self::search`] 一样，要在开第一节之前挂上。
+    pub fn footer(mut self, element: impl IntoElement) -> Self {
+        self.footer = Some(element.into_any_element());
         self
     }
 
@@ -195,6 +208,18 @@ impl RenderOnce for PropertyPanel {
                     )
                     .child(scrollbar),
             )
+            .children(self.footer.map(|footer| {
+                let inset = style.inset_padding() + style.padding();
+                div()
+                    .id(named(&prefix, "-footer"))
+                    .test_support()
+                    .flex_shrink_0()
+                    .px(inset)
+                    .border_t_1()
+                    .border_color(p.border)
+                    .child(footer)
+                    .into_any_element()
+            }))
     }
 }
 
@@ -339,27 +364,6 @@ impl PropertyEmpty {
 
 impl RenderOnce for PropertyEmpty {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let p = self.palette;
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(6.0))
-            .p(px(16.0))
-            .text_center()
-            .children(self.icon.map(|icon| {
-                svg()
-                    .path(icon)
-                    .flex_shrink_0()
-                    .size(px(28.0))
-                    .text_color(p.text_faint)
-            }))
-            .child(div().text_sm().text_color(p.text_primary).child(self.title))
-            .children(
-                self.hint
-                    .map(|hint| div().text_xs().text_color(p.text_faint).child(hint)),
-            )
+        empty_block(self.palette, self.icon, self.title, self.hint, None)
     }
 }

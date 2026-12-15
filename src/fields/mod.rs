@@ -1,6 +1,8 @@
 //! 属性值的输入构件：数值框、角度框、滑杆、文字框、下拉、分段、图标选项、开关、颜色框、色盘。
 //! 每个构件靠 `id` 在窗口里记自己的输入状态，同一个窗口里别重名。
 //! 自带名称列的（滑杆、文字框、下拉、开关）是完整的一行；不带的（数值框、颜色框、分段）放进面板的行里。
+//! 带框的几个（文字框、数值框、下拉、滑杆的数值框、分段）能标成出错的：`invalid(true)` 把框描成警示色，
+//! 表单里靠它和 [`crate::PropertyRow::invalid`] 的说明一起告诉用户哪里填错了。
 
 pub mod angle;
 pub mod choice;
@@ -31,7 +33,8 @@ pub use text::{TextField, secret_field, text_field};
 pub use toggle::toggle_field;
 
 use gpui_kit::{
-    AnyElement, ElementId, IntoElement, ParentElement as _, SharedString, Styled, div, px,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Rgba, SharedString, Styled, TestSupportExt as _, div, px,
 };
 
 use crate::palette::Palette;
@@ -43,6 +46,55 @@ pub(crate) fn part(id: &ElementId, suffix: &str) -> SharedString {
         ElementId::Name(name) => format!("{name}{suffix}").into(),
         id => format!("{id:?}{suffix}").into(),
     }
+}
+
+/// 出错时的红框：盖在控件自己的框上，和它一样大、一样的圆角，看着是边框换了颜色，不是多出来一圈。
+/// 绝对定位，不占地方；自己没有事件，不挡底下的控件。
+pub(crate) fn invalid_ring(
+    id: impl Into<ElementId>,
+    radius: Pixels,
+    color: Rgba,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .absolute()
+        .inset_0()
+        .rounded(radius)
+        .border_1()
+        .border_color(color)
+}
+
+/// 出错的控件拿到焦点时外面包的那一圈：大小、位置照 gpui-kit 的焦点环，颜色跟着红框走。
+/// gpui-kit 自己那圈要先关掉（`focus_ring(false)`），不然红框外面又套一圈主题色的。
+/// 主题里关了焦点环的话这里也不画。
+pub(crate) fn invalid_focus(
+    id: impl Into<ElementId>,
+    radius: Pixels,
+    color: Rgba,
+    cx: &App,
+) -> Option<impl IntoElement> {
+    gpui_kit::component::theme::Theme::global(cx)
+        .focus_ring
+        .then(|| {
+            div()
+                .id(id)
+                .test_support()
+                .flex_none()
+                .absolute()
+                .top(px(-4.0))
+                .left(px(-4.0))
+                .right(px(-4.0))
+                .bottom(px(-4.0))
+                .border(px(3.0))
+                .border_color(Palette::tint(color, 0.5))
+                .rounded(radius + px(3.0))
+        })
+}
+
+/// gpui-kit 输入框、下拉框的圆角。盖在它们上面的红框要照这个来，才对得上角。
+pub(crate) fn kit_radius(cx: &App) -> Pixels {
+    gpui_kit::component::theme::Theme::global(cx).radius
 }
 
 /// 表单行的栅格：名称列固定这么宽，后面的控件从同一条竖线开始。

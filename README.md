@@ -3,11 +3,12 @@
 **anycms-gpui** is a set of reusable UI components for desktop apps built with [gpui-kit](https://crates.io/crates/gpui-kit) 1.0. It knows nothing about any one application: the app brings its own colours and decides what each panel shows, and the crate supplies the layout, the inputs and the state that goes with them. The first user is open-stream-studio, whose workbench inspector is built from it.
 
 - **Palette**: the colours and sizes every component reads, filled in once from the app's theme.
-- **fields**: property value inputs — number (drag to scrub), angle dial, slider, text, select, segmented, icon choice, toggle, colour field with a picker popover, colour wheel.
-- **props**: the inspector — a panel with a header, a search box and collapsible sections whose rows share one label grid, in four layouts (engine inspector, designer tool, grouped settings, stacked form), plus the open/closed state.
+- **fields**: property value inputs — number (drag to scrub), angle dial, slider, text, select, segmented, icon choice, toggle, colour field with a picker popover, colour wheel. The boxed ones take `invalid(true)` to draw their frame in the danger colour.
+- **props**: the inspector — a panel with a header, a search box and collapsible sections whose rows share one label grid, in four layouts (engine inspector, designer tool, grouped settings, stacked form), plus the open/closed state. For business forms the same panel takes a required mark and an error note on each row, and `FormFooter` pins reset / cancel / submit to its bottom.
 - **floating**: a panel that can float out into its own window and dock back.
 - **portal**: a freely divisible area — tab groups and splits nested any way you like, dragged, resized and persisted.
 - **tabset**: a tab bar with a content frame — five built-in looks, tabs on any of the four sides, or your own look through `TabStyle`.
+- **table**: a record table for list pages — columns, a row count and cell renderers go in, selection, sorting and double-clicks come back out, with loading, empty and failed states on board.
 
 Run `cargo run --example gallery` to see every component in one window (add a page name such as `fields` to open on that page, `light` for the light theme, `split` for a layout with every dock open). The property panel page switches between the four layouts live.
 
@@ -29,11 +30,12 @@ anycms-gpui 是给 GPUI 桌面应用用的通用界面组件，只依赖 `gpui-k
 | 模块 | 内容 |
 | --- | --- |
 | [`palette`](src/palette/mod.rs) | `Palette`：构件读的全部颜色和尺寸；`tint`（语义色的半透明底）、`on_color`（实心填充上该配黑字还是白字） |
-| [`fields`](src/fields/mod.rs) | 属性值的输入构件：数值框、滑杆、文字框（含掩码）、下拉、分段、开关、颜色框、色盘 |
-| [`props`](src/props/mod.rs) | 属性面板：滚动列、可折叠分节、成格的行、分节开合状态 |
+| [`fields`](src/fields/mod.rs) | 属性值的输入构件：数值框、滑杆、文字框（含掩码）、下拉、分段、开关、颜色框、色盘；带框的能标成出错的（`invalid`） |
+| [`props`](src/props/mod.rs) | 属性面板：滚动列、可折叠分节、成格的行、分节开合状态；当表单用时的必填标记、出错说明、提交栏 `FormFooter` |
 | [`floating`](src/floating/mod.rs) | 可浮出的面板：`FloatablePanel`、窗口规格 `FloatingWindow`、摆放 `place_floating` |
 | [`portal`](src/portal/mod.rs) | 可以自由划分的区域：`Portal`、排布 `PortalLayout`、落点 `PortalTarget`、停靠区 `PortalDock`、面板约定 `PortalPanel` |
 | [`tabset`](src/tabset/mod.rs) | 页签组：`TabSet`、页 `TabItem`、样式约定 `TabStyle`、内置样式 `TabVariant`、摆法 `TabPlacement` |
+| [`table`](src/table/mod.rs) | 列表表格：`RecordTable`、空状态 `RecordEmpty` |
 
 ## 调色板
 
@@ -42,6 +44,8 @@ anycms-gpui 是给 GPUI 桌面应用用的通用界面组件，只依赖 `gpui-k
 数值框、颜色框里借用的是 gpui-kit 的输入框，光标、选中的文字、下拉、开关、勾选框这些只有 gpui-kit 的主题管得到。`apply_kit_theme` 把调色板写给它，两边就对上了：启动时调一次，换主题时再调。不调也能用，只是那些地方跟着 gpui-kit 默认的主题走（深色的界面里会是浅色的输入框）。
 
 应用里直接用的 gpui-kit 按钮也跟着走。按钮每个变体读的是自己的一组颜色，`apply_kit_theme` 一并写了：`Primary`、`Link` 用强调色，`Secondary` 用次按钮色，`Danger`、`Warning`、`Success` 用 `danger_fill`、`warn`、`ok_fill`，悬停、按下各比底色深一档。调色板里没有信息色，`Button::Info` 还是 gpui-kit 自己的颜色。
+
+gpui-kit 的表格（[列表表格](#列表表格)包的就是它）读的是自己的一组颜色，`apply_kit_theme` 也一并写了：底是面板色，表头是行色，行线取 `border`；悬停的行是灰底，选中的行是强调色的淡底（深色掺 18%；浅色的白底上淡得快，掺 28%），两种分得开；骨架条、拖列时的提示线也取自调色板。滚动条不归它管，轨道和滑块是 gpui-kit 按深浅主题自带的颜色。
 
 ```text
 Palette {
@@ -63,7 +67,7 @@ Palette {
 
 ## 属性面板
 
-`PropertyPanel` 是一块属性面板：顶上一块固定的标题和搜索框，下面一根会滚动的列（有滚动条），一节一节可折叠的分节排下去，每节里是「名称 + 控件」的行。照着 IDE 和游戏引擎的检查器做。
+`PropertyPanel` 是一块属性面板：顶上一块固定的标题和搜索框，下面一根会滚动的列（有滚动条），一节一节可折叠的分节排下去，每节里是「名称 + 控件」的行；最底下还能再固定一块。照着 IDE 和游戏引擎的检查器做。当业务表单用的时候，行上标必填、写出错说明，底下放一条提交栏，见[表单校验和提交栏](#表单校验和提交栏)。
 
 ```rust
 use anycms_gpui::{
@@ -119,7 +123,7 @@ impl Render for Inspector {
 | `PropertyStyle::settings()` | macOS 的设置、Xcode | 每一节是一张带边框的卡片，折角箭头在末尾 | 卡片里行与行之间一条细线 |
 | `PropertyStyle::form()` | 表单、Unreal 的堆叠视图 | 同设计工具 | 名称在上、控件在下 |
 
-每一套都是这几个开关的组合，可以单独改：`sections`（`Band` / `Plain` / `Card`）、`rows`（`Inline` / `Stacked`）、`density`（`Compact` / `Comfortable` / `Spacious`，管行距和留白）、`chevron`（折角箭头在标题前还是末尾）、`label_width`（名称列宽）、`striped`（隔行浅底）、`inset`（四周留白）、`icons`（`PropertyIcons`，折角箭头、恢复默认、搜索的图标都能换成自己的）。
+每一套都是这几个开关的组合，可以单独改：`sections`（`Band` / `Plain` / `Card`）、`rows`（`Inline` / `Stacked`）、`density`（`Compact` / `Comfortable` / `Spacious`，管行距和留白）、`chevron`（折角箭头在标题前还是末尾）、`label_width`（名称列宽）、`striped`（隔行浅底）、`inset`（四周留白）、`icons`（`PropertyIcons`，折角箭头、恢复默认、搜索、必填标记、出错说明的图标都能换成自己的）。
 
 ![属性面板：一块能点的面板，和四套样式](docs/screenshots/props.png)
 
@@ -129,6 +133,7 @@ impl Render for Inspector {
 | --- | --- | --- |
 | 面板 | `.header(PropertyHeader)` | 选中对象的名字、底下的小字、末尾的图标按钮 |
 | 面板 | `.search(PropertySearch)` | 搜索框，固定在顶上不跟着滚；Esc 清空 |
+| 面板 | `.footer(element)` | 底上固定的一块，上沿一条细线，不跟着滚，滚动条不压它：表单的提交栏放这儿。要在开第一节之前挂上 |
 | 分节 | `.filter(PropertyFilter)` | 按搜索词筛：只留名称（和 `keywords`、`hint`）对得上的行，一行都不匹配的整节不画，匹配上的节收着也按展开画 |
 | 分节 | `.badge("3")`、`.icon(path)`、`.tool(icon, 提示, on_click)` | 标题行上的计数、图标、按钮；点按钮不会连标题行一起触发 |
 | 分节 | `.nested()`、`.child(element)` | 上一节底下的子分节；正文最前面的一块任意内容 |
@@ -136,6 +141,8 @@ impl Render for Inspector {
 | 行 | `.reset(改过没有, on_reset)`、`.reset_with_tip(改过没有, 提示, on_reset)` | 行尾的「恢复默认值」：改过一直显示，没改过要悬停才出来，位置一直留着。`reset` 的提示是写死的中文，界面不是中文的用 `reset_with_tip` 自己给 |
 | 行 | `.tool(icon, 提示, on_click)` | 行尾别的图标按钮，悬停才出来 |
 | 行 | `.stacked()`、`.inline()` | 这一行单独换排法 |
+| 行 | `.required()` | 名称前面一颗星号，标出必填；名称再长也不挤走它 |
+| 行 | `.invalid(Some("说明"))` | 这一行填错了：名称变成警示色，控件底下一行说明，长了换行、不出面板；`None` 是没错。控件自己的红框由控件画（输入构件的 `invalid(true)`） |
 | 行 | `.indent(1)`、`.leading(element)`、`.dimmed()`、`.child(element)` | 缩进的子属性；名称前面的勾选框、眼睛；整行淡下去；行后面接一块内容或一条分割线（`separator`） |
 
 有名称的行，按钮排在名称后面、控件前面（Unreal 的做法），各行的控件一样宽，右边对得齐。`PropertyEmpty` 是没选中东西时画的那块：一个图标、一句话、一行提示。
@@ -164,9 +171,75 @@ impl Render for Inspector {
 
 数值框和颜色框不带名称列，放进面板的行里；滑杆、文字框、下拉、开关自带名称列，是一整行，加 `bare()` 就只剩控件本身。表单里自己排行用 `field_label`、`field_row` 和 `FIELD_LABEL_WIDTH`、`FIELD_GAP`、`FIELD_HEIGHT`。
 
+文字框、数值框、下拉、滑杆的数值框、分段能标成出错的：`invalid(true)` 把框描成警示色，红框盖在控件自己的框上，一样大、一样的圆角；文字框、数值框、下拉、滑杆的数值框拿到了焦点，外面的焦点环也跟着是警示色。开关、勾选框没有框，出错时靠名称和说明，见[表单校验和提交栏](#表单校验和提交栏)。
+
 gpui-kit 的输入框高度只认尺寸档（不吃 `.h()`），默认档 32 像素，比一行高。这里的输入框都用了小号档（24 像素），装得进 `FIELD_HEIGHT`（26）的行；自己往行里放 gpui-kit 的 `Input` 时也要给它 `Size::Small`。
 
 ![输入构件](docs/screenshots/fields.png)
+
+## 表单校验和提交栏
+
+属性面板当业务表单用的时候，校验是应用的事：应用算出哪几项不对，再告诉面板。三处要写：
+
+- 行上 `required()`：名称前面一颗星号，标出必填。
+- 行上 `invalid(Some("说明"))`：名称变成警示色，控件底下写一行说明，长了换行、不出面板，也不压到下一行。
+- 控件上 `invalid(true)`：带框的输入构件（文字框、数值框、下拉、滑杆的数值框、分段）把框描成警示色。红框盖在控件自己的框上，一样大、一样的圆角，看着是边框换了颜色，不是多出来一圈；文字框、数值框、下拉、滑杆的数值框拿到了焦点，外面的焦点环也是警示色的。开关、勾选框没有框，出错时靠名称和说明。
+
+控件上和行上要各写一处：红框由控件自己画才对得齐，行拿不到控件内部的边。`PropertyRow::invalid` 收 `Option`，说明直接 `errors.name.clone()` 传进去；控件上传 `errors.name.is_some()`。
+
+```rust
+use anycms_gpui::{FormFooter, Palette, PropertyPanel, PropertyStyle, select_field, text_field};
+
+fn order_form(p: Palette, draft: &Draft, errors: &Errors) -> impl IntoElement {
+    PropertyPanel::new(p, PropertyStyle::form(), "order-form")
+        .footer(
+            FormFooter::new(p, "order-actions")
+                .note(format!("还有 {} 项没填对", errors.count()))
+                .note_color(p.danger)
+                .reset("重置", |_, cx| { /* 回到打开时的值 */ })
+                .cancel("取消", |_, cx| {})
+                .submit("保存", |_, cx| { /* 校验，对了才提交 */ }),
+        )
+        .section("customer", "客户", true, |_, _, _| {})
+        .row(
+            "客户名称",
+            text_field(p, "name", "", "", draft.name.clone(), |_, _, _| {})
+                .bare()
+                .invalid(errors.name.is_some()),
+        )
+        .required()
+        .invalid(errors.name.clone())
+        .row(
+            "商品分类",
+            select_field(p, "category", "", draft.options(), draft.category, |_, _, _| {})
+                .bare()
+                .invalid(errors.category.is_some()),
+        )
+        .required()
+        .invalid(errors.category.clone())
+}
+```
+
+![表单校验和提交栏](docs/screenshots/form.png)
+
+提交栏固定在面板底上，不跟着滚，上沿一条细线，滚动条不压它。左边一行小字（可以不给，长了用省略号截断），右边从左到右是重置、取消、保存，哪个没给就不画。
+
+| 写法 | 意思 |
+| --- | --- |
+| `PropertyPanel::footer(element)` | 底上固定的一块。要在开第一节之前挂上（和 `header`、`search` 一样，从行回不到面板）；上下的留白由放进来那块自己定，左右的和分节标题对齐 |
+| `FormFooter::new(palette, id)` | 一条空的提交栏，`id` 在窗口里唯一。按钮的元素 id 是它加 `-reset`、`-cancel`、`-submit`，小字是它加 `-note` |
+| `.note("…")`、`.note_color(color)` | 左边的小字和它的颜色；不给颜色是次要文字的颜色。有错的用 `danger`，保存好了用 `ok` |
+| `.reset(label, on_click)`、`.cancel(label, on_click)`、`.submit(label, on_click)` | 三个按钮，各报各的回调。保存是主按钮，另外两个带框 |
+| `.danger()` | 保存按钮是危险色的：删掉什么东西之前要填的表单 |
+| `.busy(true)` | 提交中：按钮都点不动，保存那个转圈 |
+| `.disabled(true)` | 整条都点不动 |
+
+其余的：
+
+- **什么时候标错**是应用的事：填的时候就标，还是点了保存才标，应用自己记着。gallery 的「表单」页两种能切换。
+- **图标**：星号和出错说明前面的感叹号在 `PropertyIcons` 的 `required`、`invalid`，和折角箭头那些一样能换成自己的。
+- **窄面板**：放不下时按钮换到下一行，靠右，不溢出面板。
+- 回车提交、Esc 取消、表单弹窗都还没有。
 
 ## 可浮出的面板
 
@@ -322,9 +395,65 @@ portal.set_options(options, cx);
 
 ![portal：中间左右分栏、上下分栏，左、右、下各一条停靠区](docs/screenshots/portal.png)
 
+## 列表表格
+
+`RecordTable` 是业务系统里「一列数据排成表」的那个表，底下是 gpui-kit 的 `DataTable`，虚拟滚动、固定列、拖宽都是它的。应用不用自己实现 `TableDelegate`，也不用建和保管表格状态：数据是应用的，每帧给行数和画格子的闭包；点行、双击、点列头报给应用，应用记下的选中、排序每帧再传回来。加载中、没数据、出错的样子一并带着。
+
+```rust
+use gpui_kit::component::table::{Column, ColumnSort};
+
+RecordTable::new(
+    palette,
+    "orders",
+    vec![
+        Column::new("id", "订单号").width(px(120.0)).fixed_left().sortable(),
+        Column::new("customer", "客户").width(px(240.0)).sortable(),
+        Column::new("amount", "金额").width(px(100.0)).text_right(),
+    ],
+)
+.rows(orders.len())
+.cell(|row, col, _, _| cell(&orders[row], col))
+.selected(selected)
+.sorted(sort)
+.on_select(|row, _, cx| { /* 记下选中的行 */ })
+.on_sort(|col, how: ColumnSort, _, cx| { /* 排好数据，再按 sorted 传回来 */ })
+.loading(loading)
+.empty(RecordEmpty::new(palette, "orders-empty", "还没有订单").action("新建订单", |_, _| {}))
+```
+
+![列表表格](docs/screenshots/table.png)
+
+| 写法 | 意思 |
+| --- | --- |
+| `RecordTable::new(palette, id, columns)` | 一块空表格，`id` 在窗口里唯一。列用 gpui-kit 的 `Column` 写，宽度、`fixed_left()`、`text_right()`、`sortable()` 都是它的 |
+| `.rows(n)` | 有几行。每帧问一次，行数变了表格跟着重排 |
+| `.text(f)` | 格子里只有文字：`f(行, 列)` 给出这一格的文字，长了用省略号截断，按这一列的对齐方式排 |
+| `.cell(f)` | 自己画格子：`f(行, 列, window, cx)`，状态的小色块、一排操作按钮用它。画出来的东西宽过列会被裁掉，文字要省略号得自己加 `truncate()`。给了它每格都由它画，`text` 只剩下给读屏软件报一行是什么 |
+| `.selected(row)` | 选中的是第几行，`None` 哪行都没选 |
+| `.sorted(Some((列, ColumnSort::Ascending)))` | 现在按哪一列、升还是降，`None` 是没排；列头上的箭头跟着它走 |
+| `.batch(标记)` | 换了一批数据的标记，翻到另一页、换了筛选条件的时候值就变，表格回到最上面一行 |
+| `.loading(true)` | 加载中：照着列宽画一排排的骨架条，格子先不画 |
+| `.empty(RecordEmpty)` | 一行都没有的时候画的那块 |
+| `.stripe()` | 隔行铺一层浅底 |
+| `.on_select(f)` | 选中的行变了：点了哪一行、键盘挪到了哪一行，`None` 是取消了选中 |
+| `.on_double_click(f)` | 双击了哪一行 |
+| `.on_sort(f)` | 点了一个能排的列头：哪一列、升还是降。不接它的表格，列头点了没反应 |
+| `RecordEmpty::new(palette, id, "还没有订单")` | 空状态：图标、一句话、一行小字，可以带一个按钮。`.icon(svg 路径)`、`.hint("…")`、`.action("新建订单", on_click)`；出错重试也是它，换句话、换个按钮 |
+
+其余的：
+
+- **排序**：标了 `sortable()` 的列，列头的名字和箭头都点得。头一回是升序，同一列再点是反向，换一列又从升序起。排不排、怎么排是应用的事，构件只报、只画箭头。
+- **占满外层给的地方**：弹性容器（`div().flex().flex_col()`）里是剩下的那一块，定高的容器里是整个容器。外层既不定高、也不是弹性容器的话只剩一条表头，表格不会自己长到装下所有行。
+- **滚动条常显**：静止的时候也看得出后面还有行、右边还有列。
+- **键盘**：上下键挪选中的行，没选中的时候从头一行起；`Home` / `End` 跳到头尾；`Esc` 取消选中。
+- **表格自己记着的**只有滚动位置和拖过的列宽，按 `id` 存在窗口里。列不能拖着换位，点列头也不选整列。
+- 行的元素 id 是 `{id}-row-序号`，能排的列头是 `{id}-head-序号`，空状态上的按钮是它自己的 id 加 `-action`，格子是 gpui-kit 自己的 `("table-cell", 行序号 << 32 | 列序号)`，无头测试里按这个找。
+
+截图里的工具栏、底下的条数和分页不属于 `RecordTable`，是 gallery 的「列表页」自己摆的，分页用的是 gpui-kit 的 `Pagination`。gallery 设了 zh-CN，gpui-kit 自带构件的文字（分页、下拉的占位）跟着它的语言走，应用启动时自己设（`gpui_kit::component::set_locale`），不设是英文。
+
 ## 约定
 
-- 分节标题行上的折角箭头、恢复默认值、页签行上的关闭 / 放大 / 停靠区图标、页签组关闭按钮的图标取自 gpui-kit 的默认图标资产（`gpui_kit::assets::Assets`），应用的 `AssetSource` 要像平常一样带上它；应用自己的 svg（`icon_choice` 的图标、`PropertyIcons` 换上的图标）也从这个 `AssetSource` 里取，gallery 的 `GalleryAssets` 是两者拼在一起的写法。
+- 分节标题行上的折角箭头、恢复默认值、必填的星号、出错说明的感叹号、页签行上的关闭 / 放大 / 停靠区图标、页签组关闭按钮的图标取自 gpui-kit 的默认图标资产（`gpui_kit::assets::Assets`），应用的 `AssetSource` 要像平常一样带上它；应用自己的 svg（`icon_choice` 的图标、`PropertyIcons` 换上的图标）也从这个 `AssetSource` 里取，gallery 的 `GalleryAssets` 是两者拼在一起的写法。
 - 无头测试用 gpui-kit 的 `test-support` 特性：`cargo test`。
 - 界面文字由应用给，构件自己的只有箭头。
 

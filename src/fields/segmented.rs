@@ -10,6 +10,7 @@ use gpui_kit::{
     Styled, TestSupportExt as _, Window, accesskit, div, px,
 };
 
+use super::{invalid_ring, part};
 use crate::palette::Palette;
 
 /// 分段控件交给应用的选中回调。
@@ -55,6 +56,7 @@ pub fn segmented_prefixed<V: Copy + PartialEq + 'static>(
         prefix: prefix.into(),
         options,
         selected,
+        invalid: false,
         on_change: Rc::new(on_change),
     }
 }
@@ -74,7 +76,16 @@ pub struct Segmented<V: Copy + PartialEq + 'static> {
     prefix: SharedString,
     options: Vec<(V, SharedString)>,
     selected: Option<V>,
+    invalid: bool,
     on_change: SegmentedHandler<V>,
+}
+
+impl<V: Copy + PartialEq + 'static> Segmented<V> {
+    /// 一段都没选、而这里必须选：整组描一圈警示色。说明文字由外面的行写（`PropertyRow::invalid`）。
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
+        self
+    }
 }
 
 impl<V: Copy + PartialEq + 'static> RenderOnce for Segmented<V> {
@@ -85,6 +96,7 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for Segmented<V> {
             prefix,
             options,
             selected,
+            invalid,
             on_change,
         } = self;
         let len = options.len();
@@ -136,8 +148,9 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for Segmented<V> {
         };
 
         let mut row = div()
-            .id(id)
+            .id(id.clone())
             .test_support()
+            .relative()
             .track_focus(&focus.clone().tab_index(0).tab_stop(true))
             .role(Role::RadioGroup)
             .aria_orientation(accesskit::Orientation::Horizontal)
@@ -212,6 +225,10 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for Segmented<V> {
                 on_change(value, window, cx);
             });
             row = row.child(segment);
+        }
+        if invalid {
+            // 红框画在整组的外面一圈：不占布局，段不挪。
+            row = row.child(invalid_ring(part(&id, "-invalid"), p.r_md, p.danger));
         }
         // 外面包一层，免得在纵向布局里被拉满整行。
         div().flex().flex_row().items_center().child(row)

@@ -71,7 +71,7 @@ pub struct PropertyStyle {
     pub striped: bool,
     /// 标题行和正文四周留白；不留的话横带和行通栏铺到面板两边。
     pub inset: bool,
-    /// 折角箭头、恢复默认值、搜索这些图标。
+    /// 折角箭头、恢复默认值、搜索、必填标记、出错说明这些图标。
     pub icons: PropertyIcons,
 }
 
@@ -201,6 +201,10 @@ pub struct PropertyIcons {
     pub reset: SharedString,
     /// 搜索框开头的放大镜。
     pub search: SharedString,
+    /// 必填的行，名称前面的标记（一颗星号）。
+    pub required: SharedString,
+    /// 出错说明前面的感叹号。
+    pub invalid: SharedString,
 }
 
 impl Default for PropertyIcons {
@@ -212,6 +216,8 @@ impl Default for PropertyIcons {
             expand: I::ChevronRight.path(),
             reset: I::Undo2.path(),
             search: I::Search.path(),
+            required: I::Asterisk.path(),
+            invalid: I::CircleAlert.path(),
         }
     }
 }

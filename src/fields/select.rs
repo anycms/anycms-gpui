@@ -2,18 +2,22 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::FocusableExt as _;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::Size;
 use gpui_kit::component::searchable_list::SearchableVec;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, ElementId, Entity, IntoElement, RenderOnce, SharedString, Styled,
-    Subscription, Window, px,
+    App, AppContext as _, ElementId, Entity, Focusable as _, IntoElement, ParentElement as _,
+    RenderOnce, SharedString, Styled, Subscription, Window, div, px,
 };
 
-use super::field_row;
-use super::segmented::segmented_index;
+use super::{
+    FIELD_HEIGHT, field_row, invalid_focus, invalid_ring, kit_radius, part,
+    segmented::segmented_index,
+};
 use crate::palette::Palette;
 
 pub type OnChange<V> = Rc<dyn Fn(V, &mut Window, &mut App)>;
@@ -27,6 +31,7 @@ pub struct SelectField<V: Copy + PartialEq + 'static> {
     options: Vec<(V, SharedString)>,
     selected: Option<V>,
     bare: bool,
+    invalid: bool,
     on_change: OnChange<V>,
 }
 
@@ -46,6 +51,7 @@ pub fn select_field<V: Copy + PartialEq + 'static>(
         options,
         selected,
         bare: false,
+        invalid: false,
         on_change: Rc::new(on_change),
     }
 }
@@ -54,6 +60,12 @@ impl<V: Copy + PartialEq + 'static> SelectField<V> {
     /// 只有下拉框，不带名称列：放进属性面板的行里（`PropertyRow`），名称由那一行写。
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// 没选或者选错了：框描成警示色。说明文字由外面的行写（`PropertyRow::invalid`）。
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
         self
     }
 }
@@ -88,15 +100,45 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SelectField<V> {
             }
         });
         let select = state.read(cx).select.clone();
+        // 下拉框打开着的时候焦点在它的列表上，也算：菜单开着也画焦点环。
+        let focused = select.focus_handle(cx).is_focused(window);
         select.update(cx, |select, cx| {
             let current = select.selected_index(cx).map(|ix| ix.row);
             if current != wanted {
                 select.set_selected_index(wanted_ix, window, cx);
             }
         });
-        let control = Select::new(&select);
+        // 外面包一层定成下拉框自己的高度：它的框贴着这一层的边，红框正好盖在上面。
+        // 下拉框默认撑满给它的地方，直接盖会比它的框高出一截。
+        let mut control = div()
+            .relative()
+            .h(px(FIELD_HEIGHT - 2.0))
+            .flex()
+            .flex_row()
+            .child(
+                Select::new(&select)
+                    .with_size(Size::Small)
+                    // gpui-kit 的焦点环是主题色的，套在红框外面像两圈；换成自己的。
+                    .when(self.invalid, |select| select.focus_ring(false)),
+            )
+            .when(self.invalid, |control| {
+                control.child(invalid_ring(
+                    part(&self.id, "-invalid"),
+                    kit_radius(cx),
+                    self.palette.danger,
+                ))
+            })
+            .when(self.invalid && focused, |control| {
+                control.children(invalid_focus(
+                    part(&self.id, "-focus"),
+                    kit_radius(cx),
+                    self.palette.danger,
+                    cx,
+                ))
+            });
         if self.bare {
-            return control.with_size(Size::Small).into_any_element();
+            control = control.flex_1().min_w(px(0.0));
+            return control.into_any_element();
         }
         field_row(
             self.palette,

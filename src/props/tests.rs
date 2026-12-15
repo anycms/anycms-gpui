@@ -11,7 +11,7 @@ use gpui_kit::{
 use super::*;
 use crate::fields::{
     FIELD_GAP, FIELD_HEIGHT, angle_field, axis_color, color_field, dial_angle, icon_choice,
-    number_field,
+    number_field, text_field,
 };
 
 #[test]
@@ -105,6 +105,8 @@ struct Log {
     angles: Vec<f32>,
     colors: Vec<gpui_kit::Rgba>,
     choices: Vec<i32>,
+    /// 提交栏的按钮，按点到的先后。
+    clicks: Vec<&'static str>,
 }
 
 /// 一个属性面板：一节里放着各行的输入控件。
@@ -1034,4 +1036,313 @@ fn icon_choice_and_checkbox_report_what_was_picked() {
         assert_eq!(log.borrow().toggles, [true]);
     })
     .expect("渲染控件");
+}
+
+/// 一张出了错的表单：几行必填的，「电话」填错了、说明写得很长；后面再接多少行把内容撑出滚动区。
+#[derive(Default)]
+struct Form {
+    style: PropertyStyle,
+    log: Rc<RefCell<Log>>,
+    rows: usize,
+    footer: Option<Footer>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Footer {
+    /// 三个按钮加一行小字。
+    Plain,
+    /// 只给了保存。
+    SubmitOnly,
+    Busy,
+    Disabled,
+}
+
+/// 长得一行放不下的名称。
+const LONG_NAME: &str = "负责跟进这笔订单的客户的联系人的姓名（填营业执照上的全称）";
+/// 长得要换行的出错说明。
+const LONG_ERROR: &str = "电话填得不对：手机号是 11 位数字，区号用短横线隔开，别带空格和别的符号。填错了收不到发货通知。";
+
+impl Render for Form {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = palette();
+        let log = Rc::clone(&self.log);
+        // 控件自己描红框，行上再标必填、写说明。
+        let text = |id: &'static str, value: &'static str| {
+            text_field(p, id, "", "", value, |_, _, _| {})
+                .bare()
+                .invalid(true)
+        };
+        // 提交栏要在开第一节之前挂上：和 `header`、`search` 一样，从行回不到面板。
+        let footer = self.footer.map(|footer| {
+            let press = |name: &'static str| {
+                let log = Rc::clone(&log);
+                move |_: &mut Window, _: &mut App| log.borrow_mut().clicks.push(name)
+            };
+            let actions = FormFooter::new(p, "actions");
+            let actions = match footer {
+                Footer::SubmitOnly => actions.submit("保存", press("submit")),
+                _ => actions
+                    .note("还有 2 项没填对")
+                    .reset("重置", press("reset"))
+                    .cancel("取消", press("cancel"))
+                    .submit("保存", press("submit")),
+            };
+            match footer {
+                Footer::Busy => actions.busy(true),
+                Footer::Disabled => actions.disabled(true),
+                _ => actions,
+            }
+        });
+        let mut panel = PropertyPanel::new(p, self.style.clone(), "panel");
+        if let Some(footer) = footer {
+            panel = panel.footer(footer);
+        }
+        let mut rows = panel
+            .section("sec", "订单", true, |_, _, _| {})
+            .row("客户名称", text("name", "张三"))
+            .required()
+            .row(LONG_NAME, text("contact", "李四"))
+            .key("contact")
+            .required()
+            .row("电话", text("phone", "138"))
+            .required()
+            .invalid(Some(LONG_ERROR))
+            .row("备注", div())
+            .row("同意条款", text("terms", ""))
+            .leading(property_check("agree", false, |_, _, _| {}))
+            .required()
+            .invalid(Some("要同意条款才能保存"))
+            .row("其他", div());
+        for ix in 0..self.rows {
+            rows = rows.row(format!("第 {ix} 行"), div());
+        }
+        div().size_full().child(rows)
+    }
+}
+
+fn open_form(
+    cx: &mut TestAppContext,
+    edit: impl FnOnce(&mut Form),
+) -> (Rc<RefCell<Log>>, gpui_kit::AnyWindowHandle) {
+    let log = Rc::new(RefCell::new(Log::default()));
+    let mut form = Form {
+        log: Rc::clone(&log),
+        ..Form::default()
+    };
+    edit(&mut form);
+    let window = cx.open_window(size(px(420.0), px(600.0)), move |_, _| form);
+    (log, window.into())
+}
+
+/// 表单行上各个部件的 id：`-label`、`-required`、`-error`。
+fn part_id(key: &str, part: &str) -> ElementId {
+    row_id("sec", &format!("{key}-{part}"))
+}
+
+fn panel_part(part: &str) -> ElementId {
+    super::shared::named(
+        &super::shared::id_name(&ElementId::Name("panel".into())),
+        part,
+    )
+}
+
+#[test]
+fn required_marks_and_error_notes_land_right_in_every_layout() {
+    let layouts = [
+        ("名称在上", PropertyStyle::form()),
+        ("名称在左", PropertyStyle::inspector()),
+        ("卡片", PropertyStyle::settings()),
+    ];
+    for (name, style) in layouts {
+        let mut cx = TestAppContext::single();
+        cx.update(gpui_kit::init);
+        let (_log, window) = open_form(&mut cx, |form| form.style = style.clone());
+        cx.update_window(window, |_, window, cx| {
+            frames(window, cx);
+            // 必填的标记在名称前面，名称在行里；不必填的没有标记，没错的没有说明。
+            for key in ["客户名称", "contact", "电话", "同意条款"] {
+                let row = window.find(row_id("sec", key)).bounds();
+                let mark = window.find(part_id(key, "required")).bounds();
+                let label = window.find(part_id(key, "label")).bounds();
+                assert!(row.left() <= mark.left(), "{name}：{key} 的标记在行里");
+                assert!(
+                    mark.right() <= label.left(),
+                    "{name}：{key} 的标记在名称前面"
+                );
+                assert!(
+                    label.right() <= row.right() + px(0.5),
+                    "{name}：{key} 的名称不出行"
+                );
+            }
+            for key in ["备注", "其他"] {
+                assert!(window.try_find(part_id(key, "required")).is_none());
+            }
+            assert!(window.try_find(part_id("客户名称", "error")).is_none());
+            assert!(window.try_find(part_id("contact", "error")).is_none());
+
+            // 名称再长，让地方的是名称自己的尾巴：标记不挪。
+            let row = window.find(row_id("sec", "contact")).bounds();
+            let (mark, label) = (
+                window.find(part_id("contact", "required")).bounds(),
+                window.find(part_id("contact", "label")).bounds(),
+            );
+            assert!(mark.right() <= row.right(), "{name}：标记还在行里");
+            assert!(label.left() >= mark.right(), "{name}：名称接在标记后面");
+            assert!(label.size.width < px(400.0), "{name}：名称截断了");
+
+            // 出错说明在控件下面、和控件左对齐；长了换行，不出面板，也不压到下一行。
+            let panel = window.find("panel").bounds();
+            for (key, field) in [("电话", "phone"), ("同意条款", "terms")] {
+                let error = window.find(part_id(key, "error")).bounds();
+                let control = window.find(format!("{field}-input")).bounds();
+                assert!(
+                    error.top() >= control.bottom(),
+                    "{name}：{key} 的说明在控件下面"
+                );
+                assert!(
+                    close(error.left(), control.left()),
+                    "{name}：{key} 的说明左对齐"
+                );
+                assert!(
+                    error.right() <= panel.right() + px(0.5),
+                    "{name}：{key} 的说明不出面板"
+                );
+            }
+            let error = window.find(part_id("电话", "error")).bounds();
+            assert!(error.size.height > px(24.0), "{name}：长说明换行了");
+            let after = window.find(row_id("sec", "备注")).bounds();
+            assert!(
+                after.top() >= error.bottom() - px(0.5),
+                "{name}：说明压到了下一行"
+            );
+
+            // 名称在左的排法里，出了错行改成顶对齐：行首的勾选框还对着控件，没跑到整行的正中。
+            // （名称在上的排法里，行首的东西跟着名称，本来就不在控件旁边。）
+            if style.rows == RowLayout::Inline {
+                let (check, control) = (center(window, "agree"), center(window, "terms-input"));
+                assert!(
+                    (check.y - control.y).abs() <= px(0.5),
+                    "{name}：行首的勾选框在 {check:?}，控件在 {control:?}"
+                );
+            }
+        })
+        .expect("渲染表单");
+    }
+}
+
+#[test]
+fn footer_stays_at_the_bottom_while_the_form_scrolls() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let (log, window) = open_form(&mut cx, |form| {
+        form.style = PropertyStyle::form();
+        form.rows = 60;
+        form.footer = Some(Footer::Plain);
+    });
+    cx.update_window(window, |_, window, cx| {
+        frames(window, cx);
+        let (panel, footer) = (
+            window.find("panel").bounds(),
+            window.find(panel_part("-footer")).bounds(),
+        );
+        // 滚动区停在提交栏上面；提交栏贴着面板的底。
+        assert!(bottom(window, panel_part("-scroll")) <= footer.top());
+        assert!(close(footer.bottom(), panel.bottom()));
+        for id in [
+            "actions-note",
+            "actions-reset",
+            "actions-cancel",
+            "actions-submit",
+        ] {
+            let button = window.find(id).bounds();
+            assert!(button.top() >= footer.top() && button.bottom() <= footer.bottom());
+        }
+        let first = top(window, row_id("sec", "客户名称"));
+
+        window.scroll(
+            panel_part("-scroll"),
+            ScrollDelta::Pixels(point(px(0.0), px(-90.0))),
+            cx,
+        );
+        frames(window, cx);
+        assert!(close(
+            top(window, row_id("sec", "客户名称")),
+            first - px(90.0)
+        ));
+        assert!(
+            close(top(window, panel_part("-footer")), footer.top()),
+            "内容滚走了，提交栏没动"
+        );
+        // 鼠标停在提交栏上滚滚轮，内容不动：滚动区和滚动条都没伸到它底下。
+        let scrolled = top(window, row_id("sec", "第 2 行"));
+        window.scroll(
+            panel_part("-footer"),
+            ScrollDelta::Pixels(point(px(0.0), px(-60.0))),
+            cx,
+        );
+        frames(window, cx);
+        assert!(
+            close(top(window, row_id("sec", "第 2 行")), scrolled),
+            "滚轮落在提交栏上，不该带着内容滚"
+        );
+        // 内容滚走以后，按钮还是点得着。
+        window.click("actions-submit", cx);
+        frames(window, cx);
+        assert_eq!(log.borrow().clicks, ["submit"]);
+    })
+    .expect("渲染表单");
+}
+
+#[test]
+fn footer_buttons_report_their_own_clicks() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let (log, window) = open_form(&mut cx, |form| form.footer = Some(Footer::Plain));
+    cx.update_window(window, |_, window, cx| {
+        frames(window, cx);
+        // 小字在左，按钮从左到右是重置、取消、保存。
+        assert!(right(window, "actions-note") <= left(window, "actions-reset"));
+        assert!(right(window, "actions-reset") < left(window, "actions-cancel"));
+        assert!(right(window, "actions-cancel") < left(window, "actions-submit"));
+        for id in ["actions-submit", "actions-reset", "actions-cancel"] {
+            window.click(id, cx);
+            frames(window, cx);
+        }
+        assert_eq!(log.borrow().clicks, ["submit", "reset", "cancel"]);
+    })
+    .expect("渲染表单");
+}
+
+#[test]
+fn footer_draws_only_the_buttons_it_was_given() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let (_log, window) = open_form(&mut cx, |form| form.footer = Some(Footer::SubmitOnly));
+    cx.update_window(window, |_, window, cx| {
+        frames(window, cx);
+        assert!(window.try_find("actions-submit").is_some());
+        for id in ["actions-reset", "actions-cancel"] {
+            assert!(window.try_find(id).is_none(), "没给的按钮不画");
+        }
+    })
+    .expect("渲染表单");
+}
+
+#[test]
+fn busy_and_disabled_footers_ignore_clicks() {
+    for footer in [Footer::Busy, Footer::Disabled] {
+        let mut cx = TestAppContext::single();
+        cx.update(gpui_kit::init);
+        let (log, window) = open_form(&mut cx, |form| form.footer = Some(footer));
+        cx.update_window(window, |_, window, cx| {
+            frames(window, cx);
+            for id in ["actions-reset", "actions-cancel", "actions-submit"] {
+                assert_eq!(window.find(id).disabled(), Some(true));
+                window.click(id, cx);
+                frames(window, cx);
+            }
+            assert!(log.borrow().clicks.is_empty(), "{footer:?}：点不动");
+        })
+        .expect("渲染表单");
+    }
 }

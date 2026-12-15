@@ -10,8 +10,9 @@
 
 //! 给 GPUI 桌面应用用的通用界面组件，不依赖任何一个应用的业务。
 //! 一个组件一个模块，从这里再导出：`palette` 是构件读的调色板，`fields` 是属性值的输入构件，
-//! `props` 是属性面板（排版、样式、分节开合、搜索），`floating` 是可浮出的面板，
-//! `portal` 是可以自由划分的区域（里面的面板也能浮出去），`tabset` 是页签组。
+//! `props` 是属性面板（排版、样式、分节开合、搜索，表单用的必填标记、出错说明和提交栏），`floating` 是可浮出的面板，
+//! `portal` 是可以自由划分的区域（里面的面板也能浮出去），`tabset` 是页签组，
+//! `table` 是列表表格（底下是 gpui-kit 的表格，加载、没数据、排序、选中都包好了）。
 //!
 //! 一个属性面板（[`PropertyPanel`]）：顶上是选中对象的标题和搜索框，下面一节一节可折叠的分节，
 //! 每节里是「名称 + 控件」的行；样子由 [`PropertyStyle`] 定，四套现成的（游戏引擎的检查器、设计工具、
@@ -60,11 +61,13 @@
 //! }
 //! ```
 
+mod empty;
 pub mod fields;
 pub mod floating;
 pub mod palette;
 pub mod portal;
 pub mod props;
+pub mod table;
 pub mod tabset;
 
 pub use fields::{
@@ -89,12 +92,13 @@ pub use portal::{
     PortalOptions, PortalPanel, PortalPanelView, PortalTarget,
 };
 pub use props::{
-    Density, PropertyEmpty, PropertyFilter, PropertyGroup, PropertyHeader, PropertyIcons,
-    PropertyPanel, PropertyRow, PropertySearch, PropertySection, PropertySections, PropertyStyle,
-    RowLayout, SectionLook, Side, property_cells, property_check, property_group, property_pair,
-    property_panel, property_row, property_section, property_section_body, property_segments,
-    property_span, property_switch, property_toggle,
+    Density, FormFooter, PropertyEmpty, PropertyFilter, PropertyGroup, PropertyHeader,
+    PropertyIcons, PropertyPanel, PropertyRow, PropertySearch, PropertySection, PropertySections,
+    PropertyStyle, RowLayout, SectionLook, Side, property_cells, property_check, property_group,
+    property_pair, property_panel, property_row, property_section, property_section_body,
+    property_segments, property_span, property_switch, property_toggle,
 };
+pub use table::{CellRenderer, RecordEmpty, RecordTable, TextRenderer};
 pub use tabset::{
     Band, BarAnchor, BarStyle, Fillet, FrameStyle, Indicator, IndicatorAnchor, SIDE_WIDTH, TabItem,
     TabLook, TabPlacement, TabSet, TabStyle, TabVariant, tabset,

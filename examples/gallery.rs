@@ -14,18 +14,21 @@ use std::{cell::RefCell, rc::Rc};
 
 use anycms_gpui::{
     BarAnchor, BarStyle, DockPlacement, FIELD_GAP, FloatablePanel, FloatingContent, FloatingEvent,
-    FloatingWindow, FrameStyle, Palette, Portal, PortalDock, PortalLayout, PortalPanel,
+    FloatingWindow, FormFooter, FrameStyle, Palette, Portal, PortalDock, PortalLayout, PortalPanel,
     PortalTarget, PropertyEmpty, PropertyFilter, PropertyHeader, PropertyPanel, PropertySearch,
-    PropertySections, PropertyStyle, TabItem, TabLook, TabPlacement, TabSet, TabStyle, TabVariant,
-    angle_field, apply_kit_theme, color_field, color_wheel, field_row, format_hex_color,
-    icon_choice, number_field, property_check, property_group, property_pair, property_panel,
-    property_row, property_switch, secret_field, segmented, select_field, slider_field, text_field,
-    toggle_field,
+    PropertySections, PropertyStyle, RecordEmpty, RecordTable, TabItem, TabLook, TabPlacement,
+    TabSet, TabStyle, TabVariant, angle_field, apply_kit_theme, color_field, color_wheel,
+    field_row, format_hex_color, icon_choice, number_field, property_check, property_group,
+    property_pair, property_panel, property_row, property_switch, secret_field, segmented,
+    select_field, slider_field, text_field, toggle_field,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Placement;
 use gpui_kit::base::dock::{Panel, PanelEvent};
+use gpui_kit::component::pagination::Pagination;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_kit::component::table::{Column, ColumnSort};
+use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, ElementId, Entity, EventEmitter,
@@ -196,6 +199,8 @@ enum Kind {
     Floating,
     Portal,
     Tabset,
+    Table,
+    Form,
     Log,
     /// 用代码临时加进来的一块面板。
     Note(u32),
@@ -211,6 +216,8 @@ impl Kind {
             Kind::Floating => "floating",
             Kind::Portal => "portal",
             Kind::Tabset => "tabset",
+            Kind::Table => "table",
+            Kind::Form => "form",
             Kind::Log => "log",
             Kind::Note(_) => "note",
         }
@@ -225,6 +232,8 @@ impl Kind {
             Kind::Floating => "可浮出的面板".into(),
             Kind::Portal => "portal".into(),
             Kind::Tabset => "页签组".into(),
+            Kind::Table => "列表页".into(),
+            Kind::Form => "表单".into(),
             Kind::Log => "日志".into(),
             Kind::Note(n) => format!("新面板 {n}"),
         }
@@ -445,6 +454,447 @@ impl TabStyle for Marker {
     }
 }
 
+/// 「列表页」里摆的一张订单。
+#[derive(Clone)]
+struct Order {
+    id: String,
+    customer: String,
+    status: OrderStatus,
+    amount: f32,
+    placed: String,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum OrderStatus {
+    Unpaid,
+    Shipped,
+    Done,
+    Cancelled,
+}
+
+impl OrderStatus {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Unpaid => "待付款",
+            Self::Shipped => "已发货",
+            Self::Done => "已完成",
+            Self::Cancelled => "已取消",
+        }
+    }
+
+    /// 状态的小色块：字是这种状态的颜色，底是它掺淡的。
+    fn pill(self, p: Palette) -> AnyElement {
+        let color = match self {
+            Self::Unpaid => p.warn,
+            Self::Shipped => p.accent_bg,
+            Self::Done => p.ok,
+            Self::Cancelled => p.text_muted,
+        };
+        div()
+            .flex_shrink_0()
+            .h(px(18.0))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .rounded(px(9.0))
+            .text_xs()
+            .bg(Palette::tint(color, 0.16))
+            .text_color(color)
+            .child(self.name())
+            .into_any_element()
+    }
+}
+
+/// 表格这一会儿显示成什么样。
+#[derive(Clone, Copy, PartialEq)]
+enum Scene {
+    Ready,
+    Loading,
+    Empty,
+    Failed,
+}
+
+/// 「列表页」的数据和它自己的状态：筛过、排好、翻到第几页，每次画的时候从这儿算。
+struct Orders {
+    all: Vec<Order>,
+    query: SharedString,
+    status: Option<OrderStatus>,
+    /// 看第几页，从 0 数。
+    page: usize,
+    /// 按哪一列、升还是降。
+    sort: Option<(usize, ColumnSort)>,
+    /// 选中的订单号。记订单号不记行号：翻了页、排了序，行号就变了。
+    selected: Option<String>,
+    scene: Scene,
+}
+
+fn demo_orders() -> Vec<Order> {
+    const CUSTOMERS: [(&str, f32); 12] = [
+        ("杭州云岫科技有限公司", 1280.0),
+        ("上海临江贸易有限公司", 496.5),
+        ("深圳南屿设计工作室", 2360.0),
+        ("北京星野文化传媒有限公司", 88.0),
+        ("成都锦里食品有限公司", 1724.2),
+        ("武汉长江建材有限公司", 5300.0),
+        ("广州珠江电子有限公司", 742.8),
+        ("南京金陵书局有限公司", 216.0),
+        ("西安古城旅游有限公司", 3980.0),
+        ("重庆山城餐饮管理有限公司", 630.0),
+        ("苏州园林景观有限公司", 1520.6),
+        ("厦门海风民宿有限公司", 460.0),
+    ];
+    const STATUS: [OrderStatus; 4] = [
+        OrderStatus::Unpaid,
+        OrderStatus::Shipped,
+        OrderStatus::Done,
+        OrderStatus::Cancelled,
+    ];
+    // 每隔几张夹一个名字特别长的客户，看长文字怎么截断。
+    let long =
+        "新疆维吾尔自治区伊犁哈萨克自治州霍尔果斯市经济开发区天山雪莲国际贸易物流仓储有限公司";
+    (1..=57)
+        .map(|n| {
+            let (customer, amount) = CUSTOMERS[n % CUSTOMERS.len()];
+            Order {
+                id: format!("SO-2026-{n:04}"),
+                customer: match n % 11 {
+                    5 => long,
+                    _ => customer,
+                }
+                .into(),
+                status: STATUS[(n * 7) % 4],
+                amount: amount + (n as f32 * 13.5) % 90.0,
+                placed: format!(
+                    "2026-12-{:02} {:02}:{:02}",
+                    1 + n % 14,
+                    8 + n % 10,
+                    (n * 17) % 60
+                ),
+            }
+        })
+        .collect()
+}
+
+fn order_columns() -> Vec<Column> {
+    vec![
+        Column::new("id", "订单号")
+            .width(px(136.0))
+            .fixed_left()
+            .sortable(),
+        Column::new("customer", "客户").width(px(336.0)).sortable(),
+        Column::new("status", "状态").width(px(96.0)),
+        Column::new("amount", "金额")
+            .width(px(124.0))
+            .text_right()
+            .sortable(),
+        Column::new("placed", "下单时间")
+            .width(px(180.0))
+            .sortable(),
+        Column::new("actions", "操作").width(px(128.0)),
+    ]
+}
+
+/// 格子里只有文字的那几列。
+fn order_text(order: &Order, col: usize) -> SharedString {
+    match col {
+        0 => order.id.clone().into(),
+        1 => order.customer.clone().into(),
+        3 => format!("¥{:.2}", order.amount).into(),
+        4 => order.placed.clone().into(),
+        _ => SharedString::default(),
+    }
+}
+
+impl Orders {
+    /// 一页几张。
+    const PER_PAGE: usize = 20;
+
+    fn new() -> Self {
+        Self {
+            all: demo_orders(),
+            query: SharedString::default(),
+            status: None,
+            page: 0,
+            sort: None,
+            // 一打开就选中一张，选中的样子一进来就看得见。
+            selected: Some("SO-2026-0002".into()),
+            scene: Scene::Ready,
+        }
+    }
+
+    /// 筛过、排好序的订单。
+    fn matching(&self) -> Vec<Order> {
+        let query = self.query.trim().to_lowercase();
+        let mut rows: Vec<Order> = self
+            .all
+            .iter()
+            .filter(|order| {
+                self.status.is_none_or(|status| order.status == status)
+                    && (query.is_empty()
+                        || order.id.to_lowercase().contains(&query)
+                        || order.customer.to_lowercase().contains(&query))
+            })
+            .cloned()
+            .collect();
+        if let Some((col, sort)) = self.sort {
+            rows.sort_by(|a, b| {
+                let order = match col {
+                    1 => a.customer.cmp(&b.customer),
+                    3 => a.amount.total_cmp(&b.amount),
+                    4 => a.placed.cmp(&b.placed),
+                    _ => a.id.cmp(&b.id),
+                };
+                match sort {
+                    ColumnSort::Ascending => order,
+                    _ => order.reverse(),
+                }
+            });
+        }
+        rows
+    }
+
+    /// 当前这一页的订单，没翻页之前一共几张，一共几页。
+    fn shown(&self) -> (Vec<Order>, usize, usize) {
+        let rows = self.matching();
+        let total = rows.len();
+        let pages = total.div_ceil(Self::PER_PAGE).max(1);
+        let page = self.page.min(pages - 1);
+        let rows = rows
+            .into_iter()
+            .skip(page * Self::PER_PAGE)
+            .take(Self::PER_PAGE)
+            .collect();
+        (rows, total, pages)
+    }
+
+    /// 再加一张订单，接在最后。返回它的订单号。
+    fn add(&mut self) -> String {
+        let n = self.all.len() + 1;
+        let id = format!("SO-2026-{n:04}");
+        self.all.push(Order {
+            id: id.clone(),
+            customer: "新客户，名字还没填".into(),
+            status: OrderStatus::Unpaid,
+            amount: 0.0,
+            placed: "2026-12-15 09:00".into(),
+        });
+        self.selected = Some(id.clone());
+        id
+    }
+
+    fn clear_filters(&mut self) {
+        self.query = SharedString::default();
+        self.status = None;
+        self.page = 0;
+        self.selected = None;
+    }
+}
+
+/// 商品的分类。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Category {
+    Physical,
+    Digital,
+    Service,
+}
+
+impl Category {
+    const ALL: [Category; 3] = [Category::Physical, Category::Digital, Category::Service];
+
+    fn name(self) -> &'static str {
+        match self {
+            Category::Physical => "实物",
+            Category::Digital => "虚拟商品",
+            Category::Service => "服务",
+        }
+    }
+}
+
+/// 结算方式。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Payment {
+    WeChat,
+    Alipay,
+    Card,
+    OnDelivery,
+}
+
+impl Payment {
+    fn name(self) -> &'static str {
+        match self {
+            Payment::WeChat => "微信",
+            Payment::Alipay => "支付宝",
+            Payment::Card => "刷卡",
+            Payment::OnDelivery => "货到付款",
+        }
+    }
+}
+
+/// 校验的时机：填的时候就标出来，还是点了保存以后才标。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Check {
+    WhileTyping,
+    AfterSave,
+}
+
+/// 「表单」那一页的订单：值存在页面自己这里，构件只报出新值。
+#[derive(Clone)]
+struct Draft {
+    customer: SharedString,
+    phone: SharedString,
+    category: Option<Category>,
+    quantity: f32,
+    price: f32,
+    discount: f32,
+    payment: Payment,
+    invoice: bool,
+    terms: bool,
+}
+
+impl Draft {
+    /// 刚打开的样子：好几项没填对，一进来就看得出错的行长什么样。
+    fn new() -> Self {
+        Self {
+            customer: "".into(),
+            // 少了一位。
+            phone: "1380013800".into(),
+            category: None,
+            quantity: 0.0,
+            price: 199.0,
+            // 超过了 100。
+            discount: 120.0,
+            payment: Payment::WeChat,
+            invoice: false,
+            terms: false,
+        }
+    }
+
+    /// 校验：必填的、格式有要求的、数值范围的。
+    fn check(&self) -> Errors {
+        let digits = |text: &str| text.chars().all(|c| c.is_ascii_digit());
+        Errors {
+            customer: match self.customer.trim() {
+                "" => Some("要填客户名称".into()),
+                name if name.chars().count() < 2 => Some("客户名称至少两个字".into()),
+                _ => None,
+            },
+            phone: match self.phone.trim() {
+                number if number.len() == 11 && number.starts_with('1') && digits(number) => None,
+                "" => Some("要填手机号".into()),
+                _ => {
+                    Some("手机号是 1 开头的 11 位数字，别带空格和横线；填错了收不到发货通知".into())
+                }
+            },
+            category: self.category.is_none().then(|| "要选商品分类".into()),
+            quantity: match self.quantity {
+                1.0..=999.0 => None,
+                _ => Some("数量至少 1 件".into()),
+            },
+            price: match self.price {
+                1.0..=99_999.0 => None,
+                _ => Some("单价在 1 到 99999 元之间".into()),
+            },
+            discount: match self.discount {
+                0.0..=100.0 => None,
+                _ => Some("折扣不能超过 100：95 就是九五折".into()),
+            },
+            terms: (!self.terms).then(|| "要同意条款才能保存".into()),
+        }
+    }
+
+    /// 现在画出来的出错说明：选了「点了保存以后」而还没点过保存，先都不画。
+    fn shown_errors(&self, check: Check, tried: bool) -> Errors {
+        match check == Check::AfterSave && !tried {
+            true => Errors::none(),
+            false => self.check(),
+        }
+    }
+}
+
+/// 每一项的出错说明；`None` 是没错。
+#[derive(Default)]
+struct Errors {
+    customer: Option<SharedString>,
+    phone: Option<SharedString>,
+    category: Option<SharedString>,
+    quantity: Option<SharedString>,
+    price: Option<SharedString>,
+    discount: Option<SharedString>,
+    terms: Option<SharedString>,
+}
+
+impl Errors {
+    fn none() -> Self {
+        Self::default()
+    }
+
+    /// 一共几项没填对。
+    fn count(&self) -> usize {
+        [
+            &self.customer,
+            &self.phone,
+            &self.category,
+            &self.quantity,
+            &self.price,
+            &self.discount,
+            &self.terms,
+        ]
+        .into_iter()
+        .filter(|error| error.is_some())
+        .count()
+    }
+}
+
+/// 「表单」那一页自己的状态。
+#[derive(Clone)]
+struct OrderForm {
+    draft: Draft,
+    /// 校验的时机。
+    check: Check,
+    /// 点过保存。
+    tried: bool,
+    /// 正在保存：提交栏转圈，按钮点不动。
+    busy: bool,
+    /// 上一次保存成了。
+    saved: bool,
+}
+
+impl OrderForm {
+    fn new() -> Self {
+        Self {
+            draft: Draft::new(),
+            check: Check::WhileTyping,
+            tried: false,
+            busy: false,
+            saved: false,
+        }
+    }
+}
+
+/// 构件报出新值：写回页面的订单表单，再重画。
+fn fill<T: 'static>(
+    cx: &mut Context<Page>,
+    apply: fn(&mut Draft, T),
+) -> impl Fn(T, &mut Window, &mut App) + 'static {
+    let view = cx.entity();
+    move |value, _, cx| {
+        view.update(cx, |this, cx| {
+            apply(&mut this.order.draft, value);
+            cx.notify();
+        })
+    }
+}
+
+/// 「表单」页样例里的按钮点了什么：往日志里记一行。
+fn said(
+    view: &Entity<Page>,
+    line: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let view = view.clone();
+    let line = line.into();
+    move |_, cx| view.update(cx, |this, cx| this.shared.note(line.clone(), cx))
+}
+
 /// portal 里的一块面板。哪种面板由 `kind` 决定。
 struct Page {
     kind: Kind,
@@ -454,6 +904,10 @@ struct Page {
     sections: PropertySections,
     floating: FloatablePanel,
     tabs: Vec<DemoTab>,
+    /// 「列表页」的订单和这一页自己的状态。
+    orders: Orders,
+    /// 「表单」那一页：一张新建订单的表单。
+    order: OrderForm,
     /// 每一块样式各自选中的是第几页。
     picked: [usize; TAB_BLOCKS],
     /// 加过几页，给新页签起名用。
@@ -480,6 +934,8 @@ impl Page {
             sections: PropertySections::collapsed(["color"]),
             floating: FloatablePanel::default(),
             tabs: demo_tabs(),
+            orders: Orders::new(),
+            order: OrderForm::new(),
             picked: [0; TAB_BLOCKS],
             added: 0,
         }
@@ -588,7 +1044,7 @@ impl PortalPanel for Page {
 }
 
 impl Render for Page {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div().size_full().child(match self.kind {
             Kind::Nav => self.nav(cx),
             Kind::Palette => self.palette_page(),
@@ -597,6 +1053,8 @@ impl Render for Page {
             Kind::Floating => self.floating_page(cx),
             Kind::Portal => self.portal_page(cx),
             Kind::Tabset => self.tabset_page(cx),
+            Kind::Table => self.table_page(cx),
+            Kind::Form => self.form_page(window, cx),
             Kind::Log => div()
                 .size_full()
                 .child(self.shared.log.clone())
@@ -704,6 +1162,33 @@ fn para(p: Palette, text: String) -> gpui_kit::Div {
         .text_sm()
         .text_color(p.text_muted)
         .child(text)
+}
+
+/// 表格行里的小文字按钮：「编辑」「删除」。点了不连行一起选中。
+fn row_action(
+    id: ElementId,
+    label: &'static str,
+    color: Rgba,
+    p: Palette,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .h(px(20.0))
+        .px(px(6.0))
+        .flex()
+        .items_center()
+        .rounded(p.r_sm)
+        .text_sm()
+        .text_color(color)
+        .cursor_pointer()
+        .hover(move |style| style.bg(p.button_hover_bg))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_click(window, cx)
+        })
+        .child(label)
 }
 
 /// 一个按钮。`quiet` 是给侧栏用的那种：不描边，悬停才有底色。
@@ -1856,6 +2341,320 @@ impl Page {
             })
     }
 
+    /// 「列表页」：一张订单表，上面一条工具栏，底下是条数和分页。
+    /// 数据、筛选、排序、翻页、选中的行都记在页面自己这里，表格每帧照着画。
+    fn table_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.shared.palette();
+        let view = cx.entity();
+        let orders = &self.orders;
+        let (rows, total, pages) = orders.shown();
+        let rows = Rc::new(rows);
+        let selected = orders
+            .selected
+            .as_ref()
+            .and_then(|id| rows.iter().position(|order| &order.id == id));
+        let shown = match orders.scene {
+            Scene::Ready | Scene::Loading => rows.len(),
+            Scene::Empty | Scene::Failed => 0,
+        };
+        let picks = move |this: &mut Page, selected: Option<String>, cx: &mut Context<Page>| {
+            match &selected {
+                Some(id) => this.shared.note(format!("选中了 {id}"), cx),
+                None => this.shared.note("取消了选中", cx),
+            }
+            this.orders.selected = selected;
+            cx.notify();
+        };
+
+        let mut table = RecordTable::new(p, "orders", order_columns())
+            .rows(shown)
+            // 翻到别的页、换了筛选条件，就算换了一批数据：表格回到最上面。
+            .batch((orders.page, orders.query.clone(), orders.status))
+            .sorted(orders.sort)
+            .selected(selected)
+            .loading(orders.scene == Scene::Loading)
+            .stripe()
+            // 格子都是下面自己画的；这份文字是给读屏软件报一行是什么用的。
+            .text({
+                let rows = Rc::clone(&rows);
+                move |row, col| order_text(&rows[row], col)
+            })
+            .on_select({
+                let (view, rows) = (view.clone(), Rc::clone(&rows));
+                move |selected, _, cx| {
+                    let selected = selected.map(|row| rows[row].id.clone());
+                    view.update(cx, |this, cx| picks(this, selected, cx))
+                }
+            })
+            .on_double_click({
+                let view = view.clone();
+                let rows = Rc::clone(&rows);
+                move |row, _, cx| {
+                    let id = rows[row].id.clone();
+                    view.update(cx, |this, cx| {
+                        this.shared.note(format!("双击了 {id}，打开订单详情"), cx);
+                    })
+                }
+            })
+            .on_sort({
+                let view = view.clone();
+                move |col, sort, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.orders.sort = Some((col, sort));
+                        let (name, how) = (
+                            order_columns()[col].name.to_string(),
+                            match sort {
+                                ColumnSort::Ascending => "升序",
+                                ColumnSort::Descending => "降序",
+                                ColumnSort::Default => "默认顺序",
+                            },
+                        );
+                        this.shared.note(format!("按{name}{how}排了"), cx);
+                        cx.notify();
+                    })
+                }
+            })
+            .cell({
+                let (view, rows) = (view.clone(), Rc::clone(&rows));
+                move |row, col, _, _| {
+                    let order = &rows[row];
+                    match col {
+                        2 => order.status.pill(p),
+                        5 => {
+                            let (id, ix) = (order.id.clone(), row);
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(2.0))
+                                .child(row_action(
+                                    ElementId::Name(format!("order-edit-{ix}").into()),
+                                    "编辑",
+                                    p.accent_bg,
+                                    p,
+                                    {
+                                        let (view, id) = (view.clone(), id.clone());
+                                        move |_, cx| {
+                                            view.update(cx, |this, cx| {
+                                                this.shared.note(format!("点了 {id} 的编辑"), cx);
+                                            })
+                                        }
+                                    },
+                                ))
+                                .child(row_action(
+                                    ElementId::Name(format!("order-delete-{ix}").into()),
+                                    "删除",
+                                    p.danger,
+                                    p,
+                                    {
+                                        let view = view.clone();
+                                        move |_, cx| {
+                                            view.update(cx, |this, cx| {
+                                                this.shared.note(format!("点了 {id} 的删除"), cx);
+                                            })
+                                        }
+                                    },
+                                ))
+                                .into_any_element()
+                        }
+                        _ => div()
+                            .truncate()
+                            .child(order_text(order, col))
+                            .into_any_element(),
+                    }
+                }
+            });
+        table = match orders.scene {
+            Scene::Empty => table.empty(
+                RecordEmpty::new(p, "orders-empty", "还没有订单")
+                    .icon(IconName::Inbox.path())
+                    .hint("点「新建订单」加一张试试")
+                    .action("新建订单", {
+                        let view = view.clone();
+                        move |_, cx| view.update(cx, |this, cx| this.new_order(cx))
+                    }),
+            ),
+            Scene::Failed => table.empty(
+                RecordEmpty::new(p, "orders-failed", "订单加载失败")
+                    .icon(IconName::CircleAlert.path())
+                    .hint("网络连接超时，请检查后再试")
+                    .action("重试", {
+                        let view = view.clone();
+                        move |_, cx| {
+                            view.update(cx, |this, cx| {
+                                this.orders.scene = Scene::Ready;
+                                this.shared.note("重试了一次，订单回来了", cx);
+                                cx.notify();
+                            })
+                        }
+                    }),
+            ),
+            Scene::Ready if total == 0 => table.empty(
+                RecordEmpty::new(p, "orders-none", "没有找到匹配的订单")
+                    .icon(IconName::Search.path())
+                    .hint("换个关键词，或者清空筛选条件")
+                    .action("清空筛选", {
+                        let view = view.clone();
+                        move |_, cx| {
+                            view.update(cx, |this, cx| {
+                                this.orders.clear_filters();
+                                this.shared.note("清空了筛选条件", cx);
+                                cx.notify();
+                            })
+                        }
+                    }),
+            ),
+            _ => table,
+        };
+
+        let search = text_field(
+            p,
+            "order-query",
+            "搜索",
+            "订单号或客户",
+            orders.query.clone(),
+            {
+                let view = view.clone();
+                move |query: SharedString, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.orders.query = query;
+                        this.orders.page = 0;
+                        cx.notify();
+                    })
+                }
+            },
+        )
+        .bare();
+        let filter = select_field(
+            p,
+            "order-status",
+            "状态",
+            vec![
+                (None, "全部状态".into()),
+                (Some(OrderStatus::Unpaid), "待付款".into()),
+                (Some(OrderStatus::Shipped), "已发货".into()),
+                (Some(OrderStatus::Done), "已完成".into()),
+                (Some(OrderStatus::Cancelled), "已取消".into()),
+            ],
+            Some(orders.status),
+            {
+                let view = view.clone();
+                move |status: Option<OrderStatus>, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.orders.status = status;
+                        this.orders.page = 0;
+                        cx.notify();
+                    })
+                }
+            },
+        )
+        .bare();
+        let range = match (orders.page + 1).min(pages) {
+            1 => format!("共 {total} 条"),
+            page => format!("共 {total} 条 · 第 {page} / {pages} 页"),
+        };
+
+        div()
+            .size_full()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .p(px(16.0))
+            .text_color(p.text_primary)
+            .child(heading(p, "列表页"))
+            .child(para(
+                p,
+                "RecordTable 把 gpui-kit 的 DataTable 包起来：给它列、行数和画格子的闭包，选中、排序、双击报回来；加载中、没数据、出错的样子一并带着。".into(),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(div().text_sm().text_color(p.text_muted).child("数据"))
+                    .child(segmented(
+                        p,
+                        "order-scene",
+                        vec![
+                            (Scene::Ready, "正常".into()),
+                            (Scene::Loading, "加载中".into()),
+                            (Scene::Empty, "没数据".into()),
+                            (Scene::Failed, "出错".into()),
+                        ],
+                        Some(orders.scene),
+                        {
+                            let view = view.clone();
+                            move |scene: Scene, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.orders.scene = scene;
+                                    cx.notify();
+                                })
+                            }
+                        },
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(div().w(px(240.0)).flex().flex_row().child(search))
+                    .child(div().w(px(132.0)).flex().flex_row().child(filter))
+                    .child(button(p, "order-refresh", "刷新", false, {
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.refresh_orders(cx))
+                    }))
+                    .child(div().flex_1().min_w(px(0.0)))
+                    .child(button(p, "order-new", "新建订单", false, {
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.new_order(cx))
+                    })),
+            )
+            .child(div().flex_1().min_h(px(0.0)).flex().flex_col().child(table))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(div().text_sm().text_color(p.text_muted).child(range))
+                    .child(
+                        Pagination::new("order-pages")
+                            .with_size(Size::Small)
+                            .current_page(orders.page + 1)
+                            .total_pages(pages)
+                            .on_click(cx.listener(|this, page: &usize, _, cx| {
+                                this.orders.page = page.saturating_sub(1);
+                                this.orders.selected = None;
+                                this.shared.note(format!("翻到第 {page} 页"), cx);
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// 「新建订单」：加一张，日志记一笔。表里没数据的时候点它，回到正常的样子。
+    fn new_order(&mut self, cx: &mut Context<Self>) {
+        let id = self.orders.add();
+        self.orders.scene = Scene::Ready;
+        let count = self.orders.all.len();
+        self.shared
+            .note(format!("新建了 {id}，现在共 {count} 张"), cx);
+        cx.notify();
+    }
+
+    /// 「刷新」：每张的金额挪一点，行数不变，看表格怎么跟着数据重画。
+    fn refresh_orders(&mut self, cx: &mut Context<Self>) {
+        for (ix, order) in self.orders.all.iter_mut().enumerate() {
+            order.amount += if ix % 2 == 0 { 1.5 } else { -1.5 };
+        }
+        self.shared.note("刷新了订单列表", cx);
+        cx.notify();
+    }
+
     /// portal 自己：讲讲怎么用，再给几个按钮用代码改排布。
     fn portal_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.shared.palette();
@@ -1973,6 +2772,547 @@ impl Page {
                         })
                     })),
             )
+            .into_any_element()
+    }
+}
+
+impl Page {
+    /// 「表单」：一张新建订单的表单。出错的行一打开就看得见，提交栏固定在面板底下。
+    fn form_page(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.shared.palette();
+        let view = cx.entity();
+        // 表单面板占满标题底下剩下的高度：窗口矮了它跟着收缩，自己里面滚，提交栏始终露在外面。
+        let height = (window.viewport_size().height - px(212.0)).clamp(px(280.0), px(588.0));
+        let draft = self.order.draft.clone();
+        let errors = draft.shown_errors(self.order.check, self.order.tried);
+        let failed = errors.count();
+        let Errors {
+            customer,
+            phone,
+            category,
+            quantity,
+            price,
+            discount,
+            terms,
+        } = errors;
+        // 小字跟着状态走：有错的用警示色，保存好了用绿色；还没轮到校验的那句是中性的。
+        let (note, color) = match (self.order.check, self.order.tried) {
+            (Check::AfterSave, false) => ("保存时才校验".to_string(), p.text_muted),
+            _ => match (failed, self.order.saved) {
+                (count, _) if count > 0 => (format!("还有 {count} 项没填对"), p.danger),
+                (_, true) => ("保存好了".to_string(), p.ok),
+                (_, false) => ("可以保存了".to_string(), p.text_muted),
+            },
+        };
+        let is_open = |key: &'static str| self.sections.is_open(key);
+        let terms_link = "查看《服务条款》";
+        let form = PropertyPanel::new(p, PropertyStyle::form(), "order-form")
+            .header(PropertyHeader::new(p, "新建订单").subtitle("带 * 的必填"))
+            .footer(
+                FormFooter::new(p, "order-actions")
+                    .note(note)
+                    .note_color(color)
+                    .reset("重置", {
+                        let view = view.clone();
+                        move |_, cx| view.update(cx, |this, cx| this.reset_order("重置", cx))
+                    })
+                    .cancel("取消", {
+                        let view = view.clone();
+                        move |_, cx| view.update(cx, |this, cx| this.reset_order("取消", cx))
+                    })
+                    .submit("保存", {
+                        let view = view.clone();
+                        move |_, cx| view.update(cx, |this, cx| this.save_order(cx))
+                    })
+                    .busy(self.order.busy),
+            )
+            .section(
+                "order-customer",
+                "客户",
+                is_open("order-customer"),
+                toggle_section(cx, "order-customer"),
+            )
+            .row(
+                "客户名称（填营业执照上的全称，个体户填经营者姓名）",
+                text_field(
+                    p,
+                    "order-name",
+                    "",
+                    "公司或者个人的名称",
+                    draft.customer.clone(),
+                    fill(cx, |draft, value: SharedString| draft.customer = value),
+                )
+                .bare()
+                .invalid(customer.is_some()),
+            )
+            .key("name")
+            .required()
+            .invalid(customer)
+            .row(
+                "手机号",
+                text_field(
+                    p,
+                    "order-phone",
+                    "",
+                    "收发货通知发到这个号",
+                    draft.phone.clone(),
+                    fill(cx, |draft, value: SharedString| draft.phone = value),
+                )
+                .bare()
+                .invalid(phone.is_some()),
+            )
+            .required()
+            .invalid(phone)
+            .section(
+                "order-goods",
+                "订单",
+                is_open("order-goods"),
+                toggle_section(cx, "order-goods"),
+            )
+            .row(
+                "商品分类",
+                select_field(
+                    p,
+                    "order-category",
+                    "",
+                    std::iter::once((None, "请选择".into()))
+                        .chain(
+                            Category::ALL
+                                .into_iter()
+                                .map(|category| (Some(category), category.name().into())),
+                        )
+                        .collect(),
+                    Some(draft.category),
+                    fill(cx, |draft, value: Option<Category>| draft.category = value),
+                )
+                .bare()
+                .invalid(category.is_some()),
+            )
+            .required()
+            .invalid(category)
+            .row(
+                "数量",
+                number_field(
+                    p,
+                    "order-quantity",
+                    "",
+                    draft.quantity,
+                    0.0,
+                    999.0,
+                    1.0,
+                    Some("件".into()),
+                    fill(cx, |draft, value| draft.quantity = value),
+                )
+                .invalid(quantity.is_some()),
+            )
+            .required()
+            .invalid(quantity)
+            .row(
+                "单价",
+                number_field(
+                    p,
+                    "order-price",
+                    "",
+                    draft.price,
+                    0.0,
+                    99_999.0,
+                    1.0,
+                    Some("元".into()),
+                    fill(cx, |draft, value| draft.price = value),
+                )
+                .invalid(price.is_some()),
+            )
+            .required()
+            .invalid(price)
+            .row(
+                "折扣",
+                slider_field(
+                    p,
+                    "order-discount",
+                    "",
+                    draft.discount,
+                    0.0,
+                    150.0,
+                    5.0,
+                    Some("%".into()),
+                    fill(cx, |draft, value| draft.discount = value),
+                )
+                .bare()
+                .invalid(discount.is_some()),
+            )
+            .invalid(discount)
+            .row(
+                "结算方式",
+                segmented(
+                    p,
+                    "order-payment",
+                    [
+                        Payment::WeChat,
+                        Payment::Alipay,
+                        Payment::Card,
+                        Payment::OnDelivery,
+                    ]
+                    .into_iter()
+                    .map(|payment| (payment, payment.name().into()))
+                    .collect(),
+                    Some(draft.payment),
+                    fill(cx, |draft, value| draft.payment = value),
+                ),
+            )
+            .row(
+                "开发票",
+                property_switch(
+                    p,
+                    "order-invoice",
+                    draft.invoice,
+                    fill(cx, |draft, value| draft.invoice = value),
+                ),
+            )
+            .section(
+                "order-more",
+                "其他",
+                is_open("order-more"),
+                toggle_section(cx, "order-more"),
+            )
+            .row(
+                "同意条款",
+                div().text_sm().text_color(p.accent_bg).child(terms_link),
+            )
+            .leading(property_check(
+                "order-terms",
+                draft.terms,
+                fill(cx, |draft, value| draft.terms = value),
+            ))
+            .required()
+            .invalid(terms);
+
+        // 右边几块：小标题底下接一块面板。
+        let block = |title: &'static str, panel: AnyElement| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(p.text_primary)
+                        .child(title),
+                )
+                .child(panel)
+        };
+        // 三栏并排放不下就换行：窄窗口里一块一块上下排，不挤在一起。
+        sheet(p, "form-page")
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .child(heading(p, "表单"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(div().text_sm().text_color(p.text_muted).child("校验时机"))
+                            .child(segmented(
+                                p,
+                                "order-check",
+                                vec![
+                                    (Check::WhileTyping, "填的时候".into()),
+                                    (Check::AfterSave, "点了保存以后".into()),
+                                ],
+                                Some(self.order.check),
+                                {
+                                    let view = view.clone();
+                                    move |check, _, cx| {
+                                        view.update(cx, |this, cx| {
+                                            this.order.check = check;
+                                            cx.notify();
+                                        })
+                                    }
+                                },
+                            )),
+                    ),
+            )
+            .child(para(
+                p,
+                "行上标必填、写出错说明，输入构件自己描红框，提交栏固定在面板底下、不跟着滚。"
+                    .into(),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(px(12.0))
+                    .child(div().w(px(380.0)).h(height).child(form))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(300.0))
+                            .child(block("出错的控件", self.invalid_samples())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(310.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.0))
+                            .child(block("提交栏", self.footer_samples(cx)))
+                            .child(block("名称在左", self.inline_samples()))
+                            .child(block("卡片式", self.card_samples())),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// 「保存」：每一项都标出来，有错的留在页面上；都对了等一下再报保存好了。
+    fn save_order(&mut self, cx: &mut Context<Self>) {
+        self.order.tried = true;
+        self.order.saved = false;
+        let failed = self.order.draft.check().count();
+        if failed > 0 {
+            self.shared
+                .note(format!("点了保存：还有 {failed} 项没填对"), cx);
+        } else {
+            self.order.busy = true;
+            self.shared.note("点了保存：正在保存", cx);
+            // 保存要一会儿：这里等一下再报好了。
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(800))
+                    .await;
+                this.update(cx, |this, cx| {
+                    this.order.busy = false;
+                    this.order.saved = true;
+                    this.shared.note("保存好了", cx);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// 「重置」「取消」：回到刚打开的样子，算没点过保存。
+    fn reset_order(&mut self, which: &'static str, cx: &mut Context<Self>) {
+        self.order.draft = Draft::new();
+        self.order.tried = false;
+        self.order.saved = false;
+        self.shared
+            .note(format!("点了{which}：表单回到刚打开的样子"), cx);
+        cx.notify();
+    }
+
+    /// 每一种输入构件出错的样子（名称在上的设计工具样式）：带框的自己描红框，行上再写说明；
+    /// 没有框的靠名称和说明。
+    fn invalid_samples(&self) -> AnyElement {
+        let p = self.shared.palette();
+        let note = || Some(SharedString::from("这一项填得不对"));
+        PropertyPanel::new(p, PropertyStyle::designer(), "sample-invalid")
+            .section("sample-boxed", "带框的", true, |_, _, _| {})
+            .row(
+                "文字",
+                text_field(p, "sample-text", "", "", "甲", |_, _, _| {})
+                    .bare()
+                    .invalid(true),
+            )
+            .required()
+            .invalid(note())
+            .row(
+                "数值",
+                number_field(
+                    p,
+                    "sample-number",
+                    "",
+                    12.0,
+                    0.0,
+                    20.0,
+                    1.0,
+                    None,
+                    |_, _, _| {},
+                )
+                .invalid(true),
+            )
+            .invalid(note())
+            .row(
+                "下拉",
+                select_field(
+                    p,
+                    "sample-select",
+                    "",
+                    vec![(1, "甲".into())],
+                    Some(1),
+                    |_, _, _| {},
+                )
+                .bare()
+                .invalid(true),
+            )
+            .invalid(note())
+            .row(
+                "滑杆",
+                slider_field(
+                    p,
+                    "sample-slider",
+                    "",
+                    150.0,
+                    0.0,
+                    200.0,
+                    1.0,
+                    None,
+                    |_, _, _| {},
+                )
+                .bare()
+                .invalid(true),
+            )
+            .invalid(note())
+            .section("sample-plain", "没有框的", true, |_, _, _| {})
+            .row(
+                "分段",
+                segmented(
+                    p,
+                    "sample-seg",
+                    vec![(1, "甲".into()), (2, "乙".into())],
+                    None,
+                    |_, _, _| {},
+                )
+                .invalid(true),
+            )
+            .required()
+            .invalid(note())
+            .row(
+                "开关",
+                property_switch(p, "sample-switch", false, |_, _, _| {}),
+            )
+            .invalid(note())
+            .row("勾选", div())
+            .leading(property_check("sample-check", false, |_, _, _| {}))
+            .required()
+            .invalid(note())
+            .into_any_element()
+    }
+
+    /// 提交栏的三种状态：普通、提交中、点不动。每块是一小面板，只有一行说明和底下的提交栏。
+    fn footer_samples(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.shared.palette();
+        let view = cx.entity();
+        let sample = |id: &'static str, caption: &'static str, footer: FormFooter| {
+            div()
+                .rounded(p.r_md)
+                .border_1()
+                .border_color(p.border)
+                .bg(p.panel_bg)
+                .overflow_hidden()
+                .child(
+                    PropertyPanel::new(p, PropertyStyle::designer(), id)
+                        .content(
+                            div()
+                                .h(px(20.0))
+                                .flex()
+                                .items_center()
+                                .text_xs()
+                                .text_color(p.text_muted)
+                                .child(caption),
+                        )
+                        .footer(footer),
+                )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(sample(
+                "sample-foot-plain",
+                "普通：小字在左，按钮在右",
+                FormFooter::new(p, "sample-actions-plain")
+                    .note("还有 2 项没填对")
+                    .note_color(p.danger)
+                    .reset("重置", said(&view, "点了样例提交栏的重置"))
+                    .submit("保存", said(&view, "点了样例提交栏的保存")),
+            ))
+            .child(sample(
+                "sample-foot-busy",
+                "提交中：转圈，都点不动",
+                FormFooter::new(p, "sample-actions-busy")
+                    .note("正在保存")
+                    .reset("重置", said(&view, "点了样例提交栏的重置"))
+                    .submit("保存", said(&view, "点了样例提交栏的保存"))
+                    .busy(true),
+            ))
+            .child(sample(
+                "sample-foot-off",
+                "点不动：没有要保存的改动",
+                FormFooter::new(p, "sample-actions-off")
+                    .note("没有要保存的改动")
+                    .reset("重置", said(&view, "点了样例提交栏的重置"))
+                    .submit("保存", said(&view, "点了样例提交栏的保存"))
+                    .disabled(true),
+            ))
+            .into_any_element()
+    }
+
+    /// 名称在左的排法（检查器样式）出错的样子：一行必填的，一行出错的。
+    fn inline_samples(&self) -> AnyElement {
+        let p = self.shared.palette();
+        PropertyPanel::new(p, PropertyStyle::inspector(), "sample-inline")
+            .section("sample-inline-customer", "客户", true, |_, _, _| {})
+            .row(
+                "联系人",
+                text_field(p, "sample-inline-name", "", "", "张三", |_, _, _| {}).bare(),
+            )
+            .required()
+            .row(
+                "手机号",
+                text_field(p, "sample-inline-phone", "", "", "1380013800", |_, _, _| {})
+                    .bare()
+                    .invalid(true),
+            )
+            .required()
+            .invalid(Some("手机号是 11 位数字"))
+            .into_any_element()
+    }
+
+    /// 卡片式的排法（设置样式）出错的样子：一行必填的，一行出错的。
+    fn card_samples(&self) -> AnyElement {
+        let p = self.shared.palette();
+        PropertyPanel::new(p, PropertyStyle::settings(), "sample-card")
+            .section("sample-card-order", "订单", true, |_, _, _| {})
+            .row(
+                "商品分类",
+                select_field(
+                    p,
+                    "sample-card-category",
+                    "",
+                    vec![(1, "实物".into())],
+                    Some(1),
+                    |_, _, _| {},
+                )
+                .bare(),
+            )
+            .required()
+            .row(
+                "数量",
+                number_field(
+                    p,
+                    "sample-card-quantity",
+                    "",
+                    0.0,
+                    0.0,
+                    999.0,
+                    1.0,
+                    Some("件".into()),
+                    |_, _, _| {},
+                )
+                .invalid(true),
+            )
+            .required()
+            .invalid(Some("数量至少 1 件"))
             .into_any_element()
     }
 }
@@ -2149,6 +3489,8 @@ impl Gallery {
             Kind::Floating,
             Kind::Portal,
             Kind::Tabset,
+            Kind::Table,
+            Kind::Form,
         ];
         *shared.pages.borrow_mut() = kinds
             .iter()
@@ -2239,6 +3581,8 @@ fn main() {
         .with_assets(GalleryAssets)
         .run(|cx| {
             gpui_kit::init(cx);
+            // gpui-kit 自带构件的文字（分页、下拉的占位）跟着它的语言走，示例用中文。
+            gpui_kit::component::set_locale("zh-CN");
             // macOS 上关掉窗口默认还留在 Dock 里；示例就一扇窗，关了就退。
             cx.set_quit_mode(gpui_kit::QuitMode::LastWindowClosed);
             let options = WindowOptions {

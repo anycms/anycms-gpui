@@ -2,16 +2,18 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::FocusableExt as _;
 use gpui_kit::component::{
     Sizable as _, Size,
     input::{Input, InputEvent, InputState},
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, ElementId, Entity, Focusable as _, IntoElement, RenderOnce, SharedString,
-    Styled, Subscription, Window, px,
+    App, AppContext as _, ElementId, Entity, Focusable as _, IntoElement, ParentElement as _,
+    RenderOnce, SharedString, Styled, Subscription, Window, div, px,
 };
 
-use super::{field_row, part};
+use super::{field_row, invalid_focus, invalid_ring, kit_radius, part};
 use crate::palette::Palette;
 
 pub type ChangeHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
@@ -27,6 +29,7 @@ pub struct TextField {
     secret: bool,
     bare: bool,
     sync_while_focused: bool,
+    invalid: bool,
     on_change: ChangeHandler,
 }
 
@@ -49,6 +52,7 @@ pub fn text_field(
         secret: false,
         bare: false,
         sync_while_focused: false,
+        invalid: false,
         on_change: Rc::new(on_change),
     }
 }
@@ -81,6 +85,12 @@ impl TextField {
     /// 即时反映到正编辑的框里，就打开。
     pub fn sync_while_focused(mut self, sync: bool) -> Self {
         self.sync_while_focused = sync;
+        self
+    }
+
+    /// 填错了：框描成警示色。说明文字由外面的行写（`PropertyRow::invalid`）。
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
         self
     }
 }
@@ -117,8 +127,8 @@ impl RenderOnce for TextField {
             }
         });
         let input = state.read(cx).input.clone();
+        let focused = input.focus_handle(cx).is_focused(window);
         input.update(cx, |input, cx| {
-            let focused = input.focus_handle(cx).is_focused(window);
             if input.value() != self.value && (!focused || self.sync_while_focused) {
                 input.set_value(self.value.clone(), window, cx);
             }
@@ -133,14 +143,41 @@ impl RenderOnce for TextField {
         if secret {
             element = element.mask_toggle();
         }
-        let element = element.flex_1().min_w(px(0.0));
+        if self.invalid {
+            // gpui-kit 的焦点环是主题色的，套在红框外面像两圈；换成自己的。
+            element = element.focus_ring(false);
+        }
+        // 外面包一层来放红框：这一层和输入框一样大，红框才正好盖在输入框自己的边框上。
+        let field = div()
+            .relative()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .child(element.flex_1().min_w(px(0.0)))
+            .when(self.invalid, |field| {
+                field.child(invalid_ring(
+                    part(&self.id, "-invalid"),
+                    kit_radius(cx),
+                    self.palette.danger,
+                ))
+            })
+            .when(self.invalid && focused, |field| {
+                field.children(invalid_focus(
+                    part(&self.id, "-focus"),
+                    kit_radius(cx),
+                    self.palette.danger,
+                    cx,
+                ))
+            });
         if self.bare {
-            return element.into_any_element();
+            return field.into_any_element();
         }
         field_row(
             self.palette,
             self.label.clone(),
-            element.max_w(px(360.0)).into_any_element(),
+            field.max_w(px(360.0)).into_any_element(),
         )
         .into_any_element()
     }

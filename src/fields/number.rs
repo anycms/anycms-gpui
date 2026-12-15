@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui_kit::base::FocusableExt as _;
 use gpui_kit::component::{
     Sizable as _, Size,
     input::{Input, InputEvent, InputState},
@@ -15,7 +16,7 @@ use gpui_kit::{
     Subscription, TestSupportExt as _, Window, div, px,
 };
 
-use super::{FIELD_HEIGHT, part};
+use super::{FIELD_HEIGHT, invalid_focus, invalid_ring, kit_radius, part};
 use crate::palette::Palette;
 
 pub type NumberHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
@@ -35,6 +36,7 @@ pub struct NumberField {
     wraps: bool,
     bare: bool,
     sync_while_focused: bool,
+    invalid: bool,
     axis: Option<char>,
     on_change: NumberHandler,
 }
@@ -65,6 +67,7 @@ pub fn number_field(
         wraps: false,
         bare: false,
         sync_while_focused: false,
+        invalid: false,
         axis: None,
         on_change: Rc::new(on_change),
     }
@@ -100,6 +103,13 @@ impl NumberField {
     /// 正编辑的框里，就打开。
     pub fn sync_while_focused(mut self, sync: bool) -> Self {
         self.sync_while_focused = sync;
+        self
+    }
+
+    /// 填错了：框描成警示色。带框的描在输入框上；`bare` 的没有框，描在整个数值框（名称和数值）外面。
+    /// 说明文字由外面的行写（`PropertyRow::invalid`）。
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
         self
     }
 }
@@ -396,6 +406,10 @@ impl RenderOnce for NumberField {
         if self.bare {
             input_element = input_element.px(px(4.0));
         }
+        if self.invalid && !self.bare {
+            // gpui-kit 的焦点环是主题色的，套在红框外面像两圈；换成自己的。
+            input_element = input_element.focus_ring(false);
+        }
         let focused = input.focus_handle(cx).is_focused(window);
 
         // 数值上盖一层：不在输入的时候指针左右拖就改值，光标是双向箭头；
@@ -442,17 +456,27 @@ impl RenderOnce for NumberField {
                 move |event, window, cx| on_drag_move(event, window, cx)
             });
 
+        let (bare, invalid) = (self.bare, self.invalid);
         div()
             .id(self.id.clone())
             .test_support()
+            .relative()
             .h(px(FIELD_HEIGHT))
-            .when(self.bare, |field| {
+            .when(bare, |field| {
                 field
                     .pl(px(6.0))
                     .rounded(self.palette.r_sm)
                     .when(focused, |field| {
                         field.bg(Palette::tint(self.palette.accent_bg, 0.14))
                     })
+            })
+            // 不带框的没有输入框的边可描，红框围着整个数值框。
+            .when(invalid && bare, |field| {
+                field.child(invalid_ring(
+                    part(&self.id, "-invalid"),
+                    self.palette.r_sm,
+                    self.palette.danger,
+                ))
             })
             .flex()
             .flex_row()
@@ -488,6 +512,22 @@ impl RenderOnce for NumberField {
                     .flex()
                     .flex_row()
                     .child(input_element.flex_1().min_w(px(0.0)))
+                    // 带框的：这一格和输入框一样大，红框正好盖在输入框自己的边框上。
+                    .when(invalid && !bare, |slot| {
+                        slot.child(invalid_ring(
+                            part(&self.id, "-invalid"),
+                            kit_radius(cx),
+                            self.palette.danger,
+                        ))
+                    })
+                    .when(invalid && !bare && focused, |slot| {
+                        slot.children(invalid_focus(
+                            part(&self.id, "-focus"),
+                            kit_radius(cx),
+                            self.palette.danger,
+                            cx,
+                        ))
+                    })
                     .when(!focused && !editing.get(), |slot| slot.child(scrub)),
             )
     }

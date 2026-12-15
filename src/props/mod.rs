@@ -5,6 +5,9 @@
 //! 样式定了分节标题行长什么样、名称和控件怎么排，四套现成的在它上面。老的自由函数
 //! （[`property_panel`]、[`property_section`]、[`property_row`] 那一套）照旧能用。
 //!
+//! 当业务表单用的时候：行上 `required` 标出必填，`invalid` 写上出错的说明；面板 `footer` 里放一条
+//! [`FormFooter`]（重置、取消、保存），固定在底部不跟着滚。校验本身是应用的事。
+//!
 //! ```no_run
 //! use anycms_gpui::{Palette, PropertyPanel, PropertyStyle};
 //! use gpui_kit::IntoElement;
@@ -18,6 +21,7 @@
 //! }
 //! ```
 
+mod footer;
 mod panel;
 mod row;
 mod search;
@@ -37,6 +41,7 @@ use gpui_kit::{
 use crate::fields::{FIELD_GAP, FIELD_HEIGHT, FIELD_LABEL_WIDTH};
 use crate::palette::Palette;
 
+pub use footer::FormFooter;
 pub use panel::{PropertyEmpty, PropertyHeader, PropertyPanel};
 pub use row::{PropertyGroup, PropertyRow, property_check, property_group, property_switch};
 pub use search::{PropertyFilter, PropertySearch};

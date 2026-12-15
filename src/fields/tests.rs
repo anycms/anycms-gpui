@@ -507,3 +507,242 @@ fn text_field_takes_external_value_while_focused_only_when_asked() {
         .expect("渲染文字框");
     }
 }
+
+/// 五个带框的控件和不带框的数值框，都标成出错的（`invalid` 是假的话都没标）。
+struct InvalidPage {
+    invalid: bool,
+    picked: Rc<RefCell<Vec<i32>>>,
+}
+
+impl Render for InvalidPage {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = window_palette();
+        let (invalid, picked) = (self.invalid, Rc::clone(&self.picked));
+        div()
+            .size_full()
+            .w(px(320.0))
+            .p(px(10.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(text_field(p, "bad-text", "文字", "", "甲", |_, _, _| {}).invalid(invalid))
+            .child(
+                number_field(
+                    p,
+                    "bad-number",
+                    "数量",
+                    5.0,
+                    0.0,
+                    10.0,
+                    1.0,
+                    None,
+                    |_, _, _| {},
+                )
+                .invalid(invalid),
+            )
+            .child(
+                select_field(
+                    p,
+                    "bad-select",
+                    "分类",
+                    vec![(1, SharedString::from("甲"))],
+                    Some(1),
+                    |_, _, _| {},
+                )
+                .invalid(invalid),
+            )
+            .child(
+                slider_field(
+                    p,
+                    "bad-slider",
+                    "折扣",
+                    0.5,
+                    0.0,
+                    1.0,
+                    0.1,
+                    None,
+                    |_, _, _| {},
+                )
+                .invalid(invalid),
+            )
+            .child(
+                segmented(
+                    p,
+                    "bad-seg",
+                    vec![(1, SharedString::from("甲")), (2, SharedString::from("乙"))],
+                    None,
+                    move |value, _, _| picked.borrow_mut().push(value),
+                )
+                .invalid(invalid),
+            )
+            .child(
+                number_field(p, "bad-bare", "", 1.0, 0.0, 10.0, 1.0, None, |_, _, _| {})
+                    .bare()
+                    .axis('X')
+                    .invalid(invalid),
+            )
+    }
+}
+
+fn open_invalid_page(
+    cx: &mut TestAppContext,
+    invalid: bool,
+) -> (Rc<RefCell<Vec<i32>>>, gpui_kit::AnyWindowHandle) {
+    let picked = Rc::new(RefCell::new(Vec::new()));
+    let page_picked = Rc::clone(&picked);
+    let window = cx.open_window(size(px(340.0), px(340.0)), move |_, _| InvalidPage {
+        invalid,
+        picked: page_picked,
+    });
+    (picked, window.into())
+}
+
+/// 红框和控件自己的框：各是一对 `(红框, 框)`。
+const INVALID_RINGS: [(&str, &str); 6] = [
+    ("bad-text-invalid", "bad-text-input"),
+    ("bad-number-invalid", "bad-number-input"),
+    ("bad-select-invalid", "input"),
+    ("bad-slider-invalid", "bad-slider-input"),
+    ("bad-seg-invalid", "bad-seg"),
+    ("bad-bare-invalid", "bad-bare"),
+];
+
+#[test]
+fn invalid_ring_sits_exactly_on_the_controls_own_frame() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let (_picked, window) = open_invalid_page(&mut cx, true);
+    cx.update_window(window, |_, window, cx| {
+        seg_frames(window, cx);
+        for (ring, frame) in INVALID_RINGS {
+            let (ring, frame) = (window.find(ring).bounds(), window.find(frame).bounds());
+            for (got, want) in [
+                (ring.left(), frame.left()),
+                (ring.right(), frame.right()),
+                (ring.top(), frame.top()),
+                (ring.bottom(), frame.bottom()),
+            ] {
+                assert!((got - want).abs() <= px(0.5), "{frame:?} 的红框差了");
+            }
+        }
+    })
+    .expect("渲染出错的控件");
+}
+
+#[test]
+fn controls_without_an_error_draw_no_ring() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let (_picked, window) = open_invalid_page(&mut cx, false);
+    cx.update_window(window, |_, window, cx| {
+        seg_frames(window, cx);
+        for (ring, frame) in INVALID_RINGS {
+            assert!(window.try_find(ring).is_none(), "{frame} 没出错就不画红框");
+            assert!(window.try_find(frame).is_some(), "{frame} 照旧画出来");
+        }
+        // 没出错的输入框拿到焦点，也不画自己的焦点环：还是 gpui-kit 的那一圈。
+        window.click("bad-text-input", cx);
+        seg_frames(window, cx);
+        assert_eq!(window.find("bad-text-input").focused(), Some(true));
+        for (id, _) in INVALID_RINGS {
+            let focus = id.trim_end_matches("-invalid").to_string() + "-focus";
+            assert!(window.try_find(focus).is_none());
+        }
+    })
+    .expect("渲染控件");
+}
+
+#[test]
+fn invalid_controls_still_take_input() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let (picked, window) = open_invalid_page(&mut cx, true);
+    cx.update_window(window, |_, window, cx| {
+        seg_frames(window, cx);
+        // 红框不挡鼠标：点出错的文字框，照样拿到焦点、照样打得了字。
+        window.click("bad-text-input", cx);
+        seg_frames(window, cx);
+        assert_eq!(window.find("bad-text-input").focused(), Some(true));
+        window.press("z", cx);
+        seg_frames(window, cx);
+        assert_eq!(window.find("bad-text-input").value(), Some("甲z"));
+        // 分段控件的红框盖在整组上，段照样点得中。
+        window.click("segment-1", cx);
+        seg_frames(window, cx);
+        assert_eq!(*picked.borrow(), [2]);
+    })
+    .expect("出错的控件还能操作");
+}
+
+#[test]
+fn focused_invalid_control_gets_a_ring_in_the_same_colour() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let (_picked, window) = open_invalid_page(&mut cx, true);
+    cx.update_window(window, |_, window, cx| {
+        seg_frames(window, cx);
+        let bands = [
+            "bad-text-focus",
+            "bad-number-focus",
+            "bad-select-focus",
+            "bad-slider-focus",
+        ];
+        let only = |window: &Window, kept: &'static str, why: &str| {
+            for band in bands {
+                if band != kept {
+                    assert!(!window.try_find(band).is_some(), "{why}：{band} 该收回去");
+                }
+            }
+            assert!(window.try_find(kept).is_some(), "{why}：{kept} 该画出来");
+        };
+        // 焦点环在框外面 4 像素处：3 像素宽，和红框之间空 1 像素，和 gpui-kit 的一圈一样大。
+        let wraps = |window: &Window, band: &'static str, frame: &'static str| {
+            let (band, frame) = (window.find(band).bounds(), window.find(frame).bounds());
+            for (got, want) in [
+                (band.left(), frame.left() - px(4.0)),
+                (band.right(), frame.right() + px(4.0)),
+                (band.top(), frame.top() - px(4.0)),
+                (band.bottom(), frame.bottom() + px(4.0)),
+            ] {
+                assert!((got - want).abs() <= px(0.5), "{frame} 的焦点环差了");
+            }
+        };
+
+        for band in bands {
+            assert!(window.try_find(band).is_none(), "没拿到焦点不画 {band}");
+        }
+        window.click("bad-text-input", cx);
+        seg_frames(window, cx);
+        only(window, "bad-text-focus", "点文字框");
+        wraps(window, "bad-text-focus", "bad-text-input");
+
+        // 数值框上盖着一层，点那一下才交给输入框。
+        window.click("bad-number-scrub", cx);
+        seg_frames(window, cx);
+        only(window, "bad-number-focus", "点数值框");
+        wraps(window, "bad-number-focus", "bad-number-input");
+
+        window.click("input", cx);
+        seg_frames(window, cx);
+        only(window, "bad-select-focus", "点下拉框");
+        wraps(window, "bad-select-focus", "input");
+        // 再点一下把菜单收起来：焦点还在它上面，环不收。
+        window.click("input", cx);
+        seg_frames(window, cx);
+        only(window, "bad-select-focus", "收起菜单");
+
+        window.click("bad-slider-input", cx);
+        seg_frames(window, cx);
+        only(window, "bad-slider-focus", "点滑杆的数值框");
+        wraps(window, "bad-slider-focus", "bad-slider-input");
+
+        // 焦点挪到分段控件上：环收回去，红框还在。
+        window.click("segment-0", cx);
+        seg_frames(window, cx);
+        for band in bands {
+            assert!(window.try_find(band).is_none(), "失焦后不画 {band}");
+        }
+        assert!(window.try_find("bad-slider-invalid").is_some());
+    })
+    .expect("出错的控件拿到焦点");
+}
