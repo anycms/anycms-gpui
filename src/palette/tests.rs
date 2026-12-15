@@ -218,3 +218,113 @@ fn text_on_fill_picks_black_or_white_by_contrast() {
     };
     assert_eq!(hex(Palette::on_color(translucent)), 0xffffff);
 }
+
+#[test]
+fn over_flattens_a_translucent_colour_on_an_opaque_one() {
+    // 一半透明的红铺在白上是粉红，铺完就不透明了。
+    let pink = Palette::over(
+        Rgba {
+            a: 0.5,
+            ..rgb(0xff0000)
+        },
+        rgb(0xffffff),
+    );
+    assert_eq!((hex(pink), pink.a), (0xff8080, 1.0));
+    // 不透明的颜色铺上去还是它；全透明的是底色。
+    assert_eq!(hex(Palette::over(rgb(0x123456), rgb(0xffffff))), 0x123456);
+    assert_eq!(
+        hex(Palette::over(
+            Rgba {
+                a: 0.0,
+                ..rgb(0xff0000)
+            },
+            rgb(0x112233)
+        )),
+        0x112233
+    );
+    // 底色自己带的透明度不管，当成不透明。
+    let glass = Rgba {
+        a: 0.3,
+        ..rgb(0x000000)
+    };
+    assert_eq!(hex(Palette::over(rgb(0xff0000), glass)), 0xff0000);
+}
+
+/// 已经够对比度的原样不动；不够的往离底色远的那个方向调到刚够为止：浅色的底往黑里走，
+/// 深色的底往白里走。少掺一档就不够，才算「刚够」。
+#[test]
+fn ensure_contrast_adjusts_only_as_far_as_needed() {
+    for dark in [true, false] {
+        let p = test_palette(dark);
+        let which = match dark {
+            true => "深色",
+            false => "浅色",
+        };
+        let palette_colours = [p.text_muted, p.accent_bg, p.ok, p.warn, p.danger];
+        let own = [
+            rgb(0x6b7280),
+            rgb(0xffffff),
+            rgb(0x000000),
+            rgb(0xff00ff),
+            rgb(0x7c3aed),
+        ];
+        for color in palette_colours.iter().copied().chain(own) {
+            let bg = Palette::over(Palette::tint(color, 0.16), p.panel_bg);
+            let text = Palette::ensure_contrast(color, bg, 4.5);
+            assert!(
+                Palette::contrast(text, bg) >= 4.5,
+                "{which} {color:?} 调完要对 {:?} 够 4.5，现在 {}",
+                bg,
+                Palette::contrast(text, bg)
+            );
+            assert_eq!(text.a, color.a, "透明度留着");
+            if Palette::contrast(color, bg) >= 4.5 {
+                assert_eq!(
+                    hex(text),
+                    hex(color),
+                    "{which} {color:?} 已经够了，原样返回"
+                );
+                continue;
+            }
+            let (from, bg24) = (rgba24(color), rgba24(bg));
+            let to = match contrast_ratio(0xffffff, bg24) >= contrast_ratio(0x000000, bg24) {
+                true => 0xffffff,
+                false => 0x000000,
+            };
+            match dark {
+                true => assert!(luminance(rgba24(text)) > luminance(from), "{which}往白里调"),
+                false => assert!(luminance(rgba24(text)) < luminance(from), "{which}往黑里调"),
+            }
+            // 找到它是第几档，前一档必须还不够。
+            let step = (1..=255)
+                .find(|step| mix24(from, to, *step as f32 / 255.0) == rgba24(text))
+                .unwrap_or_else(|| panic!("{which} {color:?} 调出来的不是往 {to:06x} 掺的某一档"));
+            assert!(
+                step == 1 || contrast_ratio(mix24(from, to, (step - 1) as f32 / 255.0), bg24) < 4.5,
+                "{which} {color:?} 掺得比需要的多"
+            );
+        }
+    }
+}
+
+/// 线要得低就少调一点；底色不凑巧、怎么调都到不了线的，给调到头的那个（已经是能到的最高对比度）。
+#[test]
+fn ensure_contrast_respects_the_floor_and_gives_up_at_the_far_end() {
+    let p = test_palette(false);
+    let bg = Palette::over(Palette::tint(p.ok, 0.16), p.panel_bg);
+    let strict = Palette::ensure_contrast(p.ok, bg, 4.5);
+    let lenient = Palette::ensure_contrast(p.ok, bg, 3.0);
+    assert!(Palette::contrast(lenient, bg) >= 3.0);
+    assert!(
+        luminance(rgba24(lenient)) > luminance(rgba24(strict)),
+        "线低就少往黑里走"
+    );
+    assert_eq!(hex(Palette::ensure_contrast(p.ok, bg, 3.0)), hex(lenient));
+    // 这个灰底对黑、对白都不到 5：调到头也够不了，给黑（离底色远的那个）。
+    let grey = rgb(0x767676);
+    assert!(Palette::contrast(rgb(0x000000), grey) < 5.0);
+    assert_eq!(
+        hex(Palette::ensure_contrast(rgb(0xaaaaaa), grey, 5.0)),
+        0x000000
+    );
+}

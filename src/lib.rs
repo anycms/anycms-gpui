@@ -12,7 +12,8 @@
 //! 一个组件一个模块，从这里再导出：`palette` 是构件读的调色板，`fields` 是属性值的输入构件，
 //! `props` 是属性面板（排版、样式、分节开合、搜索，表单用的必填标记、出错说明和提交栏），`floating` 是可浮出的面板，
 //! `portal` 是可以自由划分的区域（里面的面板也能浮出去），`tabset` 是页签组，
-//! `table` 是列表表格（底下是 gpui-kit 的表格，加载、没数据、排序、选中都包好了）。
+//! `table` 是列表表格（底下是 gpui-kit 的表格，加载、没数据、排序、选中都包好了），
+//! `page` 是页面骨架（页头、状态标签、筛选条、页面状态）。
 //!
 //! 一个属性面板（[`PropertyPanel`]）：顶上是选中对象的标题和搜索框，下面一节一节可折叠的分节，
 //! 每节里是「名称 + 控件」的行；样子由 [`PropertyStyle`] 定，四套现成的（游戏引擎的检查器、设计工具、
@@ -64,6 +65,7 @@
 mod empty;
 pub mod fields;
 pub mod floating;
+pub mod page;
 pub mod palette;
 pub mod portal;
 pub mod props;
@@ -84,6 +86,7 @@ pub use floating::{
     FloatablePanel, FloatingContent, FloatingEvent, FloatingWindow, beside_main_window,
     place_floating,
 };
+pub use page::{FilterBar, FilterChip, LoadState, PageHeader, Severity, StateView, StatusTag};
 pub use palette::Palette;
 pub use palette::apply_kit_theme;
 pub use portal::{

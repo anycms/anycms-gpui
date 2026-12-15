@@ -9,6 +9,7 @@
 - **portal**: a freely divisible area — tab groups and splits nested any way you like, dragged, resized and persisted.
 - **tabset**: a tab bar with a content frame — five built-in looks, tabs on any of the four sides, or your own look through `TabStyle`.
 - **table**: a record table for list pages — columns, a row count and cell renderers go in, selection, sorting and double-clicks come back out, with loading, empty and failed states on board.
+- **page**: page skeleton pieces — `PageHeader` (breadcrumbs, title, a status tag, right-aligned actions and a description line), `StatusTag` (five severities whose text is tuned to a 4.5:1 contrast on its own tint), `FilterBar` (search, filters, right-aligned actions, removable condition chips) and `StateView` (loading, empty, failed and ready looks for a panel that is not a table).
 
 Run `cargo run --example gallery` to see every component in one window (add a page name such as `fields` to open on that page, `light` for the light theme, `split` for a layout with every dock open). The property panel page switches between the four layouts live.
 
@@ -29,13 +30,14 @@ anycms-gpui 是给 GPUI 桌面应用用的通用界面组件，只依赖 `gpui-k
 
 | 模块 | 内容 |
 | --- | --- |
-| [`palette`](src/palette/mod.rs) | `Palette`：构件读的全部颜色和尺寸；`tint`（语义色的半透明底）、`on_color`（实心填充上该配黑字还是白字） |
+| [`palette`](src/palette/mod.rs) | `Palette`：构件读的全部颜色和尺寸；`tint`（语义色的半透明底）、`on_color`（实心填充上该配黑字还是白字）、`over`（半透明的颜色铺在底上的实色）、`ensure_contrast`（把字色调到对底色够对比度） |
 | [`fields`](src/fields/mod.rs) | 属性值的输入构件：数值框、滑杆、文字框（含掩码）、下拉、分段、开关、颜色框、色盘；带框的能标成出错的（`invalid`） |
 | [`props`](src/props/mod.rs) | 属性面板：滚动列、可折叠分节、成格的行、分节开合状态；当表单用时的必填标记、出错说明、提交栏 `FormFooter` |
 | [`floating`](src/floating/mod.rs) | 可浮出的面板：`FloatablePanel`、窗口规格 `FloatingWindow`、摆放 `place_floating` |
 | [`portal`](src/portal/mod.rs) | 可以自由划分的区域：`Portal`、排布 `PortalLayout`、落点 `PortalTarget`、停靠区 `PortalDock`、面板约定 `PortalPanel` |
 | [`tabset`](src/tabset/mod.rs) | 页签组：`TabSet`、页 `TabItem`、样式约定 `TabStyle`、内置样式 `TabVariant`、摆法 `TabPlacement` |
 | [`table`](src/table/mod.rs) | 列表表格：`RecordTable`、空状态 `RecordEmpty` |
+| [`page`](src/page/mod.rs) | 页面骨架：页头 `PageHeader`；状态标签 `StatusTag`、`Severity`；筛选条 `FilterBar`、条件条 `FilterChip`；页面状态 `StateView`、`LoadState` |
 
 ## 调色板
 
@@ -449,7 +451,131 @@ RecordTable::new(
 - **表格自己记着的**只有滚动位置和拖过的列宽，按 `id` 存在窗口里。列不能拖着换位，点列头也不选整列。
 - 行的元素 id 是 `{id}-row-序号`，能排的列头是 `{id}-head-序号`，空状态上的按钮是它自己的 id 加 `-action`，格子是 gpui-kit 自己的 `("table-cell", 行序号 << 32 | 列序号)`，无头测试里按这个找。
 
-截图里的工具栏、底下的条数和分页不属于 `RecordTable`，是 gallery 的「列表页」自己摆的，分页用的是 gpui-kit 的 `Pagination`。gallery 设了 zh-CN，gpui-kit 自带构件的文字（分页、下拉的占位）跟着它的语言走，应用启动时自己设（`gpui_kit::component::set_locale`），不设是英文。
+截图里顶上的那块是[页头](#页头)，工具栏是[筛选条](#筛选条)，状态那一列是[状态标签](#状态标签)；底下的条数和分页不属于 `RecordTable`，是 gallery 的「列表页」自己摆的，分页用的是 gpui-kit 的 `Pagination`。gallery 设了 zh-CN，gpui-kit 自带构件的文字（分页、下拉的占位）跟着它的语言走，应用启动时自己设（`gpui_kit::component::set_locale`），不设是英文。
+
+## 页面骨架
+
+业务页面通用的几块，拼在 gpui-kit 的构件之上：页头、状态标签、筛选条、页面状态。
+
+![页面骨架：页头、状态标签、筛选条、页面状态](docs/screenshots/page.png)
+
+### 页头
+
+`PageHeader` 是业务页面顶上的那一块：面包屑、标题、标题旁边的状态标签、靠右的操作按钮、底下一行说明。面包屑直接用 gpui-kit 的 `Breadcrumb`，操作按钮是 gpui-kit 的 `Button`，配色经主题跟调色板走。标题长了收缩、省略号截断，状态标签和操作按钮不被挤走。
+
+```rust
+use gpui_kit::component::breadcrumb::BreadcrumbItem;
+
+PageHeader::new(p, "订单")
+    .crumb(BreadcrumbItem::new("销售").on_click(|_, _, cx| { /* 回到销售页 */ }))
+    .crumb("订单")
+    .status(StatusTag::new(p, "进行中").warn())
+    .description("本月一共 57 张")
+    .actions([export_button, new_button])
+```
+
+| 写法 | 意思 |
+| --- | --- |
+| `PageHeader::new(palette, "订单")` | 只有标题的页头，其余的用下面的写法往上加。自己不带状态，不用 `id` |
+| `.crumb(BreadcrumbItem::new("销售").on_click(f))`、`.crumb("订单")` | 面包屑的一项，从上往下加。给了 `on_click` 的点得中（一级一级往回走）；`"订单"` 这样的文字是点不动的当前页。最后一项的字是正文色，前面的是次要文字的颜色；特别长了在页头的右边裁掉，不出界 |
+| `.status(StatusTag)` | 标题右边的一枚状态标签，不收缩 |
+| `.description("…")` | 标题底下的一行说明，次要文字的颜色；长了用省略号截断 |
+| `.actions([导出, 新建])` | 靠右的操作按钮，从左到右，gpui-kit 的 `Button`（列表页里多半是 `.small()` 的）。不收缩，标题再长也挤不走 |
+| `.id("orders-header")` | 一个视图里画好几个页头时要给（比如在循环里）：不给的话面包屑的元素 id 取自代码位置，所有页头共用那一个，会重名。给了它，页头、面包屑那一行（加 `-crumbs`）、标题（加 `-title`）、操作按钮那一组（加 `-actions`）、说明（加 `-description`）就能在无头测试里按 id 找到 |
+
+其余的：
+
+- **三行**：面包屑（可不给）、标题行（标题和状态标签在左，操作按钮贴右）、说明（可不给）。标题 `text_lg`、半粗、正文色，行间取 `gap_sm`。
+- **占满外层给的地方**：块容器里、弹性容器的竖排里都是整个宽度，操作按钮贴的是外层的右边。
+- 状态标签要在无头测试里找，给它自己的 `id`（`StatusTag::new(..).id(..)`）。
+
+### 状态标签
+
+`StatusTag` 是业务状态的一枚小标签：「已完成」「待付款」。列表页状态那一列、页头标题旁边、别处枚举出来的几种状态都用它。字是这种状态的颜色，底是它掺淡的；字对自己底色的对比度不低于 4.5（深浅两套调色板都算过），不够的字色用 `Palette::ensure_contrast` 调到达标。文字长了收缩、省略号截断，待在底色块的正中，不把旁边的东西挤走。
+
+```rust
+StatusTag::new(p, "已完成").ok()
+StatusTag::new(p, "待付款").warn().dot()
+StatusTag::new(p, "草稿").color(rgb(0x6b7280))
+```
+
+| 写法 | 意思 |
+| --- | --- |
+| `StatusTag::new(palette, "已完成")` | 一枚中性的标签，颜色用下面的写法换 |
+| `.severity(Severity::Ok)`，或者 `.neutral()`、`.info()`、`.ok()`、`.warn()`、`.danger()` | 五种深浅：中性用 `text_muted`，信息用强调色，成功、警告、危险用 `ok`、`warn`、`danger`；各有同名的写法 |
+| `.color(rgb(0x6b7280))` | 五种以外自己给颜色：字是它，底是它掺淡的，字一样调到够 4.5 |
+| `.dot()` | 字前面加一个实心的小圆点，和字一个颜色 |
+| `.id("order-status-3")` | 标签自己不带状态，不用 `id`。给了它，标签、圆点（加 `-dot`）和文字（加 `-text`）就能在无头测试里按 id 找到 |
+| `Severity::color(palette)` | 这种状态在调色板里的颜色；`Severity::all()` 是全部五种 |
+| `Palette::over(淡底, panel_bg)` | 半透明的颜色铺在不透明底上之后的实色。算淡底上的字够不够对比度，要对着它算 |
+| `Palette::ensure_contrast(字色, 底色, 4.5)` | 字色对底色的对比度已经不低于 4.5 就原样返回；不够的话往离底色远的那个方向一档一档地掺，掺到刚够为止。浅色的底往黑里走，深色的底往白里走 |
+
+其余的：
+
+- **对比度是硬指标**：参考色板里浅色的 `ok`、`warn`、`danger` 对自己的淡底只有 2.7 到 3.9，深色的强调色是 3.0，标签的字色都是调过的；底色还是原来那个状态色的淡底，所以五种在深浅主题下都肉眼分得开。别处要往淡底上画带色的字，也拿 `ensure_contrast` 过一遍。
+- **放进表格的格子里**照样只有文字那么大，不会撑满格子；格子窄了文字截断，不出格子。
+
+### 筛选条
+
+`FilterBar` 是列表页工具栏的现成写法：搜索框、几个筛选项、靠右的操作按钮；有生效的条件时，底下一行能删的条件条和「清空筛选」。gpui-kit 的 `Tag` 不能删，条件条自己画。值是应用的：`search` 给当前的搜索词，`filter` 给每一项现在选中的那段文字，用户改了调回调报回去，应用写回状态再传进来。
+
+```rust
+FilterBar::new(p, "order-filters")
+    .search("搜索", "订单号或客户", query, |text, _, cx| { /* 记下搜索词 */ })
+    .filter(
+        "状态",
+        select_field(p, "order-status", "", options, selected, |_, _, _| {}).bare(),
+        status.map(Status::name),     // Option<impl Into<SharedString>>，None 是这一项没选
+        |_, cx| { /* 清掉这一项 */ },
+    )
+    .actions([refresh_button, new_button])
+    .on_reset("清空筛选", |_, cx| { /* 全部清掉 */ })
+```
+
+| 写法 | 意思 |
+| --- | --- |
+| `FilterBar::new(palette, id)` | 一条空的筛选条，`id` 在窗口里唯一（搜索框的输入状态按它存在窗口里） |
+| `.search("搜索", "订单号或客户", query, on_change)` | 搜索框：带放大镜，有内容的时候能一键清空。第一个参数是条件条上这一条的名字（「搜索：云岫」）；每敲一个字调一次 `on_change` |
+| `.filter("状态", control, value, on_clear)` | 一个筛选项。`name` 是条件条上的名字；`control` 是它的控件，`select_field(..).bare()` 这样不带名称列的至少 132 像素宽，自己更宽就照它的；`value` 是现在选中的那段文字，`None`（或者空的）是这一项没选；条件条上点了叉调 `on_clear` |
+| `.actions([刷新, 新建])` | 靠右的操作按钮，从左到右。放不下的时候整组换到下一行，还是靠右 |
+| `.on_reset("清空筛选", on_reset)` | 「清空筛选」：有生效的条件的时候才画在条件条的末尾，点了调它。搜索框里有字的话框也一起清掉；筛选项的控件由应用在 `on_reset` 里改了值，下一帧自己对回去 |
+| `FilterChip::new(palette, id, "状态：待付款").on_remove(\|_, _\| {})` | 单独一枚能删的条件条，字是正文色，别处要用直接拿；不给 `on_remove` 就没有叉 |
+
+其余的：
+
+- **条件条跟着值走**：搜索词非空是一条，每个有值的筛选项一条，文字是「名字：值」；一条都没有就不画那一行。点哪条的叉清哪一项，「清空筛选」全部清掉，都是经应用的手：构件只调回调，应用改了值再传进来。
+- **放不下就换行**：搜索框最窄压到 120，再窄就把后面的东西挤到下一行；筛选项和操作按钮不收缩，操作按钮整组换到下一行时还是靠右。搜索框和操作按钮那一组分余下的宽度，搜索框最宽 320。
+- **搜索框**：框正编辑着的时候，外面改了 `value` 不写进框里（和 `text_field` 一样，免得把没敲完的字盖掉）；点了条件条的叉或者「清空筛选」，框当场清掉。按 Esc 不清空，要的话自己在 `on_reset` 之外处理。
+- 操作按钮用 gpui-kit 的 `Button::new(..).small()`，和搜索框、下拉一样是 24 像素高。
+- 元素 id：搜索框是 `{id}-search`，输入框是 `{id}-search-input`，每个筛选项的控件是 `{id}-filter-序号`，条件条那一行是 `{id}-chips`，条件条是 `{id}-chip-search`、`{id}-chip-序号`（叉加 `-remove`、文字加 `-text`），「清空筛选」是 `{id}-reset`，无头测试里按这个找。
+
+### 页面状态
+
+`StateView` 管一块内容（详情页、仪表盘上的卡片）的四种样子：加载中、没数据、出错重试、正常，一个入口。表格自己带着这几种状态，不用套它。没数据和出错直接用 `RecordEmpty`，不另写空状态。
+
+```rust
+StateView::new(p, "order-detail", LoadState::Failed)
+    .loading(skeleton)                   // 不给：居中一个转圈
+    .empty(RecordEmpty::new(p, "order-detail-empty", "还没有数据"))
+    .failed(RecordEmpty::new(p, "order-detail-failed", "加载失败").action("重试", |_, cx| { /* 再取一次 */ }))
+    .content(detail)
+```
+
+| 写法 | 意思 |
+| --- | --- |
+| `StateView::new(palette, id, LoadState::Failed)` | 一块现在处于这个状态的内容，`id` 在窗口里唯一 |
+| `LoadState::Ready`、`Loading`、`Empty`、`Failed` | 正常、加载中、没数据、出错。应用自己记着，每帧传进来；`Ready` 是默认值 |
+| `.loading(element)` | 加载中自己画的那块，多半是一列 gpui-kit 的 `Skeleton`。不给就居中一个转圈 |
+| `.empty(RecordEmpty)` | 没数据的时候画的那块：「还没有数据」，可以带一个按钮 |
+| `.failed(RecordEmpty)` | 出错的时候画的那块：一句「加载失败」，按钮多半是「重试」，点了调它的回调 |
+| `.content(element)` | 正常的时候画的内容 |
+
+其余的：
+
+- **没给对应的那一块就什么都不画**：连外层都不占地方（`display: none`），弹性容器里也不算间距里的一个。只有加载中例外：没给骨架也有默认的转圈。
+- **占满外层给的地方**：和 `RecordTable` 一样，弹性容器（`div().flex().flex_col()`）里是剩下的那一块，定高的容器里是整个容器，空状态和转圈在里头居中。外层不定高（摆在会滚的页面里）时，默认的转圈那一块至少 120 高。
+- **骨架条的颜色** gpui-kit 读主题的 `skeleton`，`apply_kit_theme` 把它写成了 `button_bg`；自己画骨架时给 `Skeleton` 加 `.bg(p.button_bg)`，不调 `apply_kit_theme` 也对得上。
+- 元素 id：`id` 是外层，加载中那一块是它加 `-loading`；没数据、出错和「重试」按钮是 `RecordEmpty` 自己的 id 和它加 `-action`。
 
 ## 约定
 

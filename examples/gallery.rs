@@ -13,20 +13,24 @@
 use std::{cell::RefCell, rc::Rc};
 
 use anycms_gpui::{
-    BarAnchor, BarStyle, DockPlacement, FIELD_GAP, FloatablePanel, FloatingContent, FloatingEvent,
-    FloatingWindow, FormFooter, FrameStyle, Palette, Portal, PortalDock, PortalLayout, PortalPanel,
-    PortalTarget, PropertyEmpty, PropertyFilter, PropertyHeader, PropertyPanel, PropertySearch,
-    PropertySections, PropertyStyle, RecordEmpty, RecordTable, TabItem, TabLook, TabPlacement,
-    TabSet, TabStyle, TabVariant, angle_field, apply_kit_theme, color_field, color_wheel,
-    field_row, format_hex_color, icon_choice, number_field, property_check, property_group,
-    property_pair, property_panel, property_row, property_switch, secret_field, segmented,
-    select_field, slider_field, text_field, toggle_field,
+    BarAnchor, BarStyle, DockPlacement, FIELD_GAP, FilterBar, FloatablePanel, FloatingContent,
+    FloatingEvent, FloatingWindow, FormFooter, FrameStyle, LoadState, PageHeader, Palette, Portal,
+    PortalDock, PortalLayout, PortalPanel, PortalTarget, PropertyEmpty, PropertyFilter,
+    PropertyHeader, PropertyPanel, PropertySearch, PropertySections, PropertyStyle, RecordEmpty,
+    RecordTable, Severity, StateView, StatusTag, TabItem, TabLook, TabPlacement, TabSet, TabStyle,
+    TabVariant, angle_field, apply_kit_theme, color_field, color_wheel, field_row,
+    format_hex_color, icon_choice, number_field, property_check, property_group, property_pair,
+    property_panel, property_row, property_switch, secret_field, segmented, select_field,
+    slider_field, text_field, toggle_field,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Placement;
 use gpui_kit::base::dock::{Panel, PanelEvent};
+use gpui_kit::component::breadcrumb::BreadcrumbItem;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::pagination::Pagination;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::table::{Column, ColumnSort};
 use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -35,7 +39,7 @@ use gpui_kit::{
     FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement, ParentElement, Render,
     RenderOnce, Rgba, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
     Styled as _, Subscription, TaskExt as _, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    div, point, px, rgb, size, transparent_black,
+    div, point, px, relative, rgb, size, transparent_black,
 };
 
 /// 深色的一套。
@@ -201,6 +205,7 @@ enum Kind {
     Tabset,
     Table,
     Form,
+    Page,
     Log,
     /// 用代码临时加进来的一块面板。
     Note(u32),
@@ -218,6 +223,7 @@ impl Kind {
             Kind::Tabset => "tabset",
             Kind::Table => "table",
             Kind::Form => "form",
+            Kind::Page => "page",
             Kind::Log => "log",
             Kind::Note(_) => "note",
         }
@@ -234,6 +240,7 @@ impl Kind {
             Kind::Tabset => "页签组".into(),
             Kind::Table => "列表页".into(),
             Kind::Form => "表单".into(),
+            Kind::Page => "页面骨架".into(),
             Kind::Log => "日志".into(),
             Kind::Note(n) => format!("新面板 {n}"),
         }
@@ -482,25 +489,20 @@ impl OrderStatus {
         }
     }
 
-    /// 状态的小色块：字是这种状态的颜色，底是它掺淡的。
-    fn pill(self, p: Palette) -> AnyElement {
-        let color = match self {
-            Self::Unpaid => p.warn,
-            Self::Shipped => p.accent_bg,
-            Self::Done => p.ok,
-            Self::Cancelled => p.text_muted,
-        };
-        div()
-            .flex_shrink_0()
-            .h(px(18.0))
-            .px(px(8.0))
-            .flex()
-            .items_center()
-            .rounded(px(9.0))
-            .text_xs()
-            .bg(Palette::tint(color, 0.16))
-            .text_color(color)
-            .child(self.name())
+    /// 状态标签的深浅：待付款警告、已发货信息、已完成成功、已取消中性。
+    fn severity(self) -> Severity {
+        match self {
+            Self::Unpaid => Severity::Warn,
+            Self::Shipped => Severity::Info,
+            Self::Done => Severity::Ok,
+            Self::Cancelled => Severity::Neutral,
+        }
+    }
+
+    /// 列表页状态那一列的标签。
+    fn tag(self, p: Palette) -> AnyElement {
+        StatusTag::new(p, self.name())
+            .severity(self.severity())
             .into_any_element()
     }
 }
@@ -603,6 +605,17 @@ fn order_text(order: &Order, col: usize) -> SharedString {
         4 => order.placed.clone().into(),
         _ => SharedString::default(),
     }
+}
+
+/// 状态下拉的几项：第一项是「全部状态」，也就是没筛。
+fn status_options() -> Vec<(Option<OrderStatus>, SharedString)> {
+    vec![
+        (None, "全部状态".into()),
+        (Some(OrderStatus::Unpaid), "待付款".into()),
+        (Some(OrderStatus::Shipped), "已发货".into()),
+        (Some(OrderStatus::Done), "已完成".into()),
+        (Some(OrderStatus::Cancelled), "已取消".into()),
+    ]
 }
 
 impl Orders {
@@ -912,6 +925,116 @@ struct Page {
     picked: [usize; TAB_BLOCKS],
     /// 加过几页，给新页签起名用。
     added: u32,
+    /// 「页面骨架」那一页上几条筛选条各自的值。
+    samples: Samples,
+}
+
+/// 把不带事件的回调包成 gpui-kit 按钮要的带事件的。
+fn clicking(
+    run: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, window, cx| run(window, cx)
+}
+
+/// 「页面骨架」页上的一条样例筛选条：值记在页面 `samples` 的第 `which` 条里。
+fn sample_bar(
+    view: Entity<Page>,
+    p: Palette,
+    key: &'static str,
+    which: usize,
+    sample: &Sample,
+) -> FilterBar {
+    let sample = sample.clone();
+    let id = |suffix: &str| ElementId::Name(format!("{key}-{suffix}").into());
+    let edit = |apply: fn(&mut Sample, Sample)| {
+        let view = view.clone();
+        move |next: Sample, cx: &mut App| {
+            view.update(cx, |this, cx| {
+                let slot = match which {
+                    0 => &mut this.samples.plain,
+                    1 => &mut this.samples.picked,
+                    _ => &mut this.samples.narrow,
+                };
+                apply(slot, next);
+                cx.notify();
+            })
+        }
+    };
+    let set_query = edit(|slot, next| slot.query = next.query);
+    let set_status = edit(|slot, next| slot.status = next.status);
+    let clear_status = edit(|slot, _| slot.status = None);
+    let reset = edit(|slot, _| *slot = Sample::default());
+    let for_search = sample.clone();
+    let for_filter = sample.clone();
+    FilterBar::new(p, ElementId::Name(format!("{key}-bar").into()))
+        .search(
+            "搜索",
+            "订单号或客户",
+            sample.query.clone(),
+            move |query: SharedString, _, cx| {
+                set_query(
+                    Sample {
+                        query,
+                        ..for_search.clone()
+                    },
+                    cx,
+                )
+            },
+        )
+        .filter(
+            "状态",
+            select_field(
+                p,
+                id("status"),
+                "",
+                status_options(),
+                Some(sample.status),
+                move |status, _, cx| {
+                    set_status(
+                        Sample {
+                            status,
+                            ..for_filter.clone()
+                        },
+                        cx,
+                    )
+                },
+            )
+            .bare(),
+            sample.status.map(OrderStatus::name),
+            move |_, cx| clear_status(sample.clone(), cx),
+        )
+        .actions([
+            Button::new(id("refresh"))
+                .small()
+                .outline()
+                .label("刷新")
+                .on_click(clicking(said(&view, "点了样例筛选条的刷新"))),
+            Button::new(id("new"))
+                .small()
+                .label("新建订单")
+                .on_click(clicking(said(&view, "点了样例筛选条的新建订单"))),
+        ])
+        .on_reset("清空筛选", {
+            let view = view.clone();
+            move |_, cx| {
+                reset(Sample::default(), cx);
+                view.update(cx, |this, cx| this.shared.note("清空了样例的筛选条件", cx))
+            }
+        })
+}
+
+/// 「页面骨架」页上三条筛选条的状态：没有条件的那条、有两个条件的那条、窄的那条，各记各的。
+#[derive(Clone, Default)]
+struct Samples {
+    plain: Sample,
+    picked: Sample,
+    narrow: Sample,
+}
+
+#[derive(Clone, Default)]
+struct Sample {
+    query: SharedString,
+    status: Option<OrderStatus>,
 }
 
 impl Page {
@@ -938,6 +1061,13 @@ impl Page {
             order: OrderForm::new(),
             picked: [0; TAB_BLOCKS],
             added: 0,
+            samples: Samples {
+                picked: Sample {
+                    query: "云岫".into(),
+                    status: Some(OrderStatus::Unpaid),
+                },
+                ..Samples::default()
+            },
         }
     }
 
@@ -1055,6 +1185,7 @@ impl Render for Page {
             Kind::Tabset => self.tabset_page(cx),
             Kind::Table => self.table_page(cx),
             Kind::Form => self.form_page(window, cx),
+            Kind::Page => self.page_page(cx),
             Kind::Log => div()
                 .size_full()
                 .child(self.shared.log.clone())
@@ -1162,6 +1293,51 @@ fn para(p: Palette, text: String) -> gpui_kit::Div {
         .text_sm()
         .text_color(p.text_muted)
         .child(text)
+}
+
+/// 「页面状态」页里正常时画的那块内容：一张订单的几行。
+fn detail(p: Palette) -> AnyElement {
+    div()
+        .size_full()
+        .p(px(16.0))
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(p.text_primary)
+                .child("SO-2026-0002"),
+        )
+        .children(
+            [
+                "深圳南屿设计工作室",
+                "下单时间 2026-12-03 10:34",
+                "¥2387.00 · 已完成",
+            ]
+            .map(|line| div().text_xs().text_color(p.text_muted).child(line)),
+        )
+        .into_any_element()
+}
+
+/// 「页面状态」页里自己画的骨架：标题一条、正文三条。骨架条的颜色取自调色板。
+fn detail_skeleton(p: Palette) -> AnyElement {
+    // 一条骨架：`width` 是像素或者 relative(..) 的比例。
+    fn bar(width: gpui_kit::Length, height: f32, p: Palette) -> Skeleton {
+        Skeleton::new().w(width).h(px(height)).bg(p.button_bg)
+    }
+    div()
+        .size_full()
+        .p(px(16.0))
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(bar(px(112.0).into(), 14.0, p))
+        .child(bar(relative(1.0).into(), 9.0, p))
+        .child(bar(relative(0.72).into(), 9.0, p))
+        .child(bar(relative(0.46).into(), 9.0, p))
+        .into_any_element()
 }
 
 /// 表格行里的小文字按钮：「编辑」「删除」。点了不连行一起选中。
@@ -2341,7 +2517,7 @@ impl Page {
             })
     }
 
-    /// 「列表页」：一张订单表，上面一条工具栏，底下是条数和分页。
+    /// 「列表页」：一个完整的业务列表页——页头、筛选条、订单表，底下的条数和分页。
     /// 数据、筛选、排序、翻页、选中的行都记在页面自己这里，表格每帧照着画。
     fn table_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.shared.palette();
@@ -2419,7 +2595,7 @@ impl Page {
                 move |row, col, _, _| {
                     let order = &rows[row];
                     match col {
-                        2 => order.status.pill(p),
+                        2 => order.status.tag(p),
                         5 => {
                             let (id, ix) = (order.id.clone(), row);
                             div()
@@ -2506,13 +2682,8 @@ impl Page {
             _ => table,
         };
 
-        let search = text_field(
-            p,
-            "order-query",
-            "搜索",
-            "订单号或客户",
-            orders.query.clone(),
-            {
+        let filters = FilterBar::new(p, "order-filters")
+            .search("搜索", "订单号或客户", orders.query.clone(), {
                 let view = view.clone();
                 move |query: SharedString, _, cx| {
                     view.update(cx, |this, cx| {
@@ -2521,33 +2692,57 @@ impl Page {
                         cx.notify();
                     })
                 }
-            },
-        )
-        .bare();
-        let filter = select_field(
-            p,
-            "order-status",
-            "状态",
-            vec![
-                (None, "全部状态".into()),
-                (Some(OrderStatus::Unpaid), "待付款".into()),
-                (Some(OrderStatus::Shipped), "已发货".into()),
-                (Some(OrderStatus::Done), "已完成".into()),
-                (Some(OrderStatus::Cancelled), "已取消".into()),
-            ],
-            Some(orders.status),
-            {
+            })
+            .filter(
+                "状态",
+                select_field(
+                    p,
+                    "order-status",
+                    "",
+                    status_options(),
+                    Some(orders.status),
+                    {
+                        let view = view.clone();
+                        move |status: Option<OrderStatus>, _, cx| {
+                            view.update(cx, |this, cx| {
+                                this.orders.status = status;
+                                this.orders.page = 0;
+                                cx.notify();
+                            })
+                        }
+                    },
+                )
+                .bare(),
+                orders.status.map(OrderStatus::name),
+                {
+                    let view = view.clone();
+                    move |_, cx| {
+                        view.update(cx, |this, cx| {
+                            this.orders.status = None;
+                            this.orders.page = 0;
+                            cx.notify();
+                        })
+                    }
+                },
+            )
+            .actions([
+                // 新建订单在页头的操作里，这儿只留刷新。
+                Button::new("order-refresh")
+                    .small()
+                    .outline()
+                    .label("刷新")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh_orders(cx))),
+            ])
+            .on_reset("清空筛选", {
                 let view = view.clone();
-                move |status: Option<OrderStatus>, _, cx| {
+                move |_, cx| {
                     view.update(cx, |this, cx| {
-                        this.orders.status = status;
-                        this.orders.page = 0;
+                        this.orders.clear_filters();
+                        this.shared.note("清空了筛选条件", cx);
                         cx.notify();
                     })
                 }
-            },
-        )
-        .bare();
+            });
         let range = match (orders.page + 1).min(pages) {
             1 => format!("共 {total} 条"),
             page => format!("共 {total} 条 · 第 {page} / {pages} 页"),
@@ -2595,22 +2790,26 @@ impl Page {
                         },
                     )),
             )
+            // 页头：面包屑、标题、说明、主操作。一个业务列表页从这儿开始。
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(div().w(px(240.0)).flex().flex_row().child(search))
-                    .child(div().w(px(132.0)).flex().flex_row().child(filter))
-                    .child(button(p, "order-refresh", "刷新", false, {
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.refresh_orders(cx))
-                    }))
-                    .child(div().flex_1().min_w(px(0.0)))
-                    .child(button(p, "order-new", "新建订单", false, {
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.new_order(cx))
-                    })),
+                PageHeader::new(p, "订单")
+                    .id("orders-header")
+                    .crumb(
+                        BreadcrumbItem::new("销售").on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| this.shared.note("点了页头面包屑的「销售」", cx),
+                        )),
+                    )
+                    .crumb("订单")
+                    .description(format!("一共 {} 张订单", orders.all.len()))
+                    .actions([
+                        Button::new("order-new")
+                            .small()
+                            .primary()
+                            .label("新建订单")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.new_order(cx))),
+                    ]),
             )
+            .child(filters)
             .child(div().flex_1().min_h(px(0.0)).flex().flex_col().child(table))
             .child(
                 div()
@@ -2653,6 +2852,349 @@ impl Page {
         }
         self.shared.note("刷新了订单列表", cx);
         cx.notify();
+    }
+
+    /// 「页面骨架」：页头、状态标签、筛选条、页面状态四块。页头和页面状态是整行宽的东西，各占一整行；
+    /// 状态标签和筛选条左右分栏，放不下就上下堆叠。
+    fn page_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.shared.palette();
+        let view = cx.entity();
+        // 每块上面一行小标题，块里每一行左边是这一行叫什么。
+        let block = |title: &'static str, rows: AnyElement| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(p.text_primary)
+                        .child(title),
+                )
+                .child(rows)
+        };
+        let row = |caption: &'static str, body: AnyElement| {
+            div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .w(px(76.0))
+                        .flex_shrink_0()
+                        .h(px(24.0))
+                        .flex()
+                        .items_center()
+                        .text_xs()
+                        .text_color(p.text_muted)
+                        .child(caption),
+                )
+                .child(div().flex_1().min_w(px(0.0)).flex().flex_col().child(body))
+        };
+        let tags = |texts: [(&'static str, Severity); 5]| {
+            div()
+                .h(px(24.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .children(texts.into_iter().map(|(text, severity)| {
+                    StatusTag::new(p, text)
+                        .severity(severity)
+                        .into_any_element()
+                }))
+        };
+        let long = "待审核：客户提交的资料还在核对当中，请稍候再回来看";
+        // 一栏至少这么宽：左边一栏最宽的一行是「五种深浅」的五枚标签，算上名称列要 420 左右。
+        const COLUMN_MIN: f32 = 440.0;
+        let column = |body: AnyElement| {
+            div()
+                .flex_grow(1.0)
+                .flex_basis(px(COLUMN_MIN))
+                .min_w(px(COLUMN_MIN))
+                .flex()
+                .flex_col()
+                .child(body)
+        };
+        let tag_block = block(
+            "状态标签",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(row(
+                    "五种深浅",
+                    tags([
+                        ("已取消", Severity::Neutral),
+                        ("已发货", Severity::Info),
+                        ("已完成", Severity::Ok),
+                        ("待付款", Severity::Warn),
+                        ("已作废", Severity::Danger),
+                    ])
+                    .into_any_element(),
+                ))
+                .child(row(
+                    "带圆点",
+                    div()
+                        .h(px(24.0))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(StatusTag::new(p, "运行中").info().dot())
+                        .child(StatusTag::new(p, "已同步").ok().dot())
+                        .child(StatusTag::new(p, "连接断开").danger().dot())
+                        .into_any_element(),
+                ))
+                .child(row(
+                    "自己给颜色",
+                    div()
+                        .h(px(24.0))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(StatusTag::new(p, "紫").color(rgb(0x7c3aed)))
+                        .child(StatusTag::new(p, "青").color(rgb(0x0891b2)))
+                        .child(StatusTag::new(p, "灰").color(rgb(0x6b7280)))
+                        .into_any_element(),
+                ))
+                .child(row(
+                    "长文字截断",
+                    div()
+                        .id("page-tag-row")
+                        .w(px(260.0))
+                        .h(px(24.0))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(StatusTag::new(p, long).warn().id("page-long-tag"))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .h(px(20.0))
+                                .px(px(8.0))
+                                .flex()
+                                .items_center()
+                                .rounded(p.r_sm)
+                                .border_1()
+                                .border_color(p.border)
+                                .text_xs()
+                                .text_color(p.text_muted)
+                                .child("旁边的东西"),
+                        )
+                        .into_any_element(),
+                ))
+                .into_any_element(),
+        );
+        let sample =
+            |key: &'static str, which: usize, caption: &'static str, width: Option<f32>| {
+                let sample = match which {
+                    0 => self.samples.plain.clone(),
+                    1 => self.samples.picked.clone(),
+                    _ => self.samples.narrow.clone(),
+                };
+                let bar = sample_bar(view.clone(), p, key, which, &sample).into_any_element();
+                let body = match width {
+                    Some(width) => div()
+                        .w(px(width))
+                        .flex()
+                        .flex_col()
+                        .child(bar)
+                        .into_any_element(),
+                    None => bar,
+                };
+                row(caption, body)
+            };
+        let filter_block = block(
+            "筛选条",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(sample("page-plain", 0, "没有条件", None))
+                .child(sample("page-picked", 1, "有两个条件", None))
+                .child(sample("page-narrow", 2, "窄宽度换行", Some(320.0)))
+                .into_any_element(),
+        );
+
+        // 一张带边框的小卡片，上面一行小字说它摆的是什么；窄了卡片换行。
+        let card = |caption: &'static str, min_w: f32, body: AnyElement| {
+            div()
+                .flex_1()
+                .min_w(px(min_w))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(div().text_xs().text_color(p.text_muted).child(caption))
+                .child(
+                    div()
+                        .rounded(p.r_md)
+                        .border_1()
+                        .border_color(p.border)
+                        .child(body),
+                )
+        };
+        let long_title = "二〇二六年第四季度华东区大客户续约与回款跟进情况（含新疆维吾尔自治区伊犁哈萨克自治州霍尔果斯市经济开发区）";
+        let header_block = block(
+            "页头",
+            div()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .gap(px(12.0))
+                .child(card(
+                    "面包屑、说明、靠右的操作",
+                    280.0,
+                    div()
+                        .p(px(12.0))
+                        .child(
+                            PageHeader::new(p, "订单")
+                                .id("page-header-orders")
+                                .crumb(
+                                    BreadcrumbItem::new("销售").on_click(clicking(said(
+                                        &view,
+                                        "点了页头面包屑的「销售」",
+                                    ))),
+                                )
+                                .crumb("订单")
+                                .description("一共 57 张，待付款 12 张")
+                                .actions([
+                                    Button::new("page-header-export")
+                                        .small()
+                                        .outline()
+                                        .label("导出")
+                                        .on_click(clicking(said(&view, "点了页头的导出"))),
+                                    Button::new("page-header-new")
+                                        .small()
+                                        .primary()
+                                        .label("新建订单")
+                                        .on_click(clicking(said(&view, "点了页头的新建订单"))),
+                                ]),
+                        )
+                        .into_any_element(),
+                ))
+                .child(card(
+                    "标题旁边的状态标签",
+                    280.0,
+                    div()
+                        .p(px(12.0))
+                        .child(
+                            PageHeader::new(p, "推流任务")
+                                .id("page-header-task")
+                                .status(StatusTag::new(p, "进行中").info().dot())
+                                .description("开始于 09:30，预计 45 分钟"),
+                        )
+                        .into_any_element(),
+                ))
+                .child(card(
+                    "长标题截断，按钮不被挤走",
+                    280.0,
+                    div()
+                        .p(px(12.0))
+                        .child(
+                            PageHeader::new(p, long_title)
+                                .id("page-header-long")
+                                .description(
+                                    "说明长了也一样：放不下就用省略号截断，不会把右边的东西挤走",
+                                )
+                                .actions([Button::new("page-header-save")
+                                    .small()
+                                    .primary()
+                                    .label("保存")
+                                    .on_click(clicking(said(&view, "点了页头的保存")))]),
+                        )
+                        .into_any_element(),
+                ))
+                .into_any_element(),
+        );
+        // 页面状态的样例摆在定高的卡片里：空状态和转圈才看得出是居中的。
+        let stage = |view: StateView| {
+            div()
+                .h(px(148.0))
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(view)
+                .into_any_element()
+        };
+        let state_block = block(
+            "页面状态",
+            div()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .gap(px(12.0))
+                .child(card(
+                    "加载中：默认居中一个转圈",
+                    184.0,
+                    stage(StateView::new(p, "page-state-loading", LoadState::Loading)),
+                ))
+                .child(card(
+                    "没数据",
+                    184.0,
+                    stage(
+                        StateView::new(p, "page-state-empty", LoadState::Empty).empty(
+                            RecordEmpty::new(p, "page-state-empty-block", "还没有数据")
+                                .icon(IconName::Inbox.path())
+                                .hint("等有了数据会显示在这儿"),
+                        ),
+                    ),
+                ))
+                .child(card(
+                    "出错：带一个「重试」",
+                    184.0,
+                    stage(
+                        StateView::new(p, "page-state-failed", LoadState::Failed).failed(
+                            RecordEmpty::new(p, "page-state-failed-block", "加载失败")
+                                .icon(IconName::CircleAlert.path())
+                                .hint("网络超时，请稍后再试")
+                                .action("重试", said(&view, "点了页面状态的「重试」")),
+                        ),
+                    ),
+                ))
+                .child(card(
+                    "正常：画自己的内容",
+                    184.0,
+                    stage(
+                        StateView::new(p, "page-state-ready", LoadState::Ready).content(detail(p)),
+                    ),
+                ))
+                .child(card(
+                    "加载中：自己给骨架",
+                    184.0,
+                    stage(
+                        StateView::new(p, "page-state-skeleton", LoadState::Loading)
+                            .loading(detail_skeleton(p)),
+                    ),
+                ))
+                .into_any_element(),
+        );
+
+        sheet(p, "page-scroll")
+            .child(heading(p, "页面骨架"))
+            .child(para(
+                p,
+                "页头把面包屑、标题、状态标签、靠右的操作和底下的说明拼成页面顶上的那一块；状态标签把业务状态对到调色板的语义色上，字对底色的对比度够 4.5，深浅主题都是；筛选条是列表页工具栏的现成写法；页面状态管一块内容的加载中、没数据、出错、正常四种样子。".into(),
+            ))
+            .child(header_block)
+            .child(
+                // 两栏并排；窗口窄到放不下两栏（最小窗口的内容区只有 640 左右）就上下堆叠，哪一栏都不被挤、
+                // 不出界。基准宽取一栏至少要的宽度（「五种深浅」那一行要 420 左右）而不是 0：基准比最窄还小
+                // 的栏会被钉死在最窄处，宽的时候长不起来，两栏就平分不了了。
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(px(20.0))
+                    .child(column(tag_block.into_any_element()))
+                    .child(column(filter_block.into_any_element())),
+            )
+            .child(state_block)
+            .into_any_element()
     }
 
     /// portal 自己：讲讲怎么用，再给几个按钮用代码改排布。
@@ -3491,6 +4033,7 @@ impl Gallery {
             Kind::Tabset,
             Kind::Table,
             Kind::Form,
+            Kind::Page,
         ];
         *shared.pages.borrow_mut() = kinds
             .iter()

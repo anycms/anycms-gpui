@@ -1,0 +1,223 @@
+//! 状态标签：业务状态的一枚小标签，「已完成」「待付款」。列表页状态那一列、页头标题旁边、别处枚举出来的
+//! 几种状态都用它。
+//!
+//! 字是这种状态的颜色，底是它掺淡的；字对底色的对比度不低于 4.5，不够的字色用 [`Palette::ensure_contrast`]
+//! 调到达标。文字长了收缩、省略号截断，待在底色块的正中，不把旁边的东西挤走。
+//!
+//! ```no_run
+//! use anycms_gpui::{Palette, StatusTag};
+//! use gpui_kit::IntoElement as _;
+//!
+//! fn tags(p: Palette) -> Vec<gpui_kit::AnyElement> {
+//!     vec![
+//!         StatusTag::new(p, "已完成").ok().into_any_element(),
+//!         StatusTag::new(p, "待付款").warn().dot().into_any_element(),
+//!     ]
+//! }
+//! ```
+
+use gpui_kit::base::TestTextExt as _;
+use gpui_kit::{
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Rgba,
+    SharedString, Styled as _, TestSupportExt as _, Window, div, px,
+};
+
+use crate::fields::part;
+use crate::palette::Palette;
+
+/// 标签的高。
+const HEIGHT: f32 = 20.0;
+/// 底色掺淡多少。
+const TINT: f32 = 0.16;
+/// 字对自己底色至少要有的对比度，和 [`Palette::text_faint`] 是同一条线。
+const MIN_CONTRAST: f32 = 4.5;
+/// 圆点的直径。
+const DOT: f32 = 6.0;
+
+/// 状态的五种深浅。各有同名的写法（[`StatusTag::neutral`]、[`StatusTag::info`] …）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Severity {
+    /// 中性：灰。「已取消」「草稿」这类。
+    #[default]
+    Neutral,
+    /// 信息：强调色。「已发货」「进行中」。
+    Info,
+    /// 成功。
+    Ok,
+    /// 警告：「待付款」「即将到期」。
+    Warn,
+    /// 危险：「已作废」「出错」。
+    Danger,
+}
+
+impl Severity {
+    /// 这种状态在调色板里的颜色。
+    pub fn color(self, p: Palette) -> Rgba {
+        match self {
+            Self::Neutral => p.text_muted,
+            Self::Info => p.accent_bg,
+            Self::Ok => p.ok,
+            Self::Warn => p.warn,
+            Self::Danger => p.danger,
+        }
+    }
+
+    /// 全部五种，按淡到浓排。
+    pub fn all() -> [Severity; 5] {
+        [
+            Severity::Neutral,
+            Severity::Info,
+            Severity::Ok,
+            Severity::Warn,
+            Severity::Danger,
+        ]
+    }
+}
+
+/// 一枚状态标签。自己不带状态，不用 `id`；要在无头测试里找它就给一个（[`StatusTag::id`]）。
+#[derive(IntoElement)]
+pub struct StatusTag {
+    id: Option<ElementId>,
+    palette: Palette,
+    text: SharedString,
+    severity: Severity,
+    /// 五种以外自己给的颜色；给了它就不看 `severity`。
+    color: Option<Rgba>,
+    dot: bool,
+}
+
+impl StatusTag {
+    /// 一枚中性的标签；颜色用 [`StatusTag::severity`]、[`StatusTag::ok`] 这些换。
+    pub fn new(palette: Palette, text: impl Into<SharedString>) -> Self {
+        Self {
+            id: None,
+            palette,
+            text: text.into(),
+            severity: Severity::Neutral,
+            color: None,
+            dot: false,
+        }
+    }
+
+    /// 给它一个 `id`，同一个窗口里别重名：标签本身、圆点（加 `-dot`）和文字（加 `-text`）
+    /// 就能在无头测试里按 id 找到。
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// 五种里的一种。
+    pub fn severity(mut self, severity: Severity) -> Self {
+        self.severity = severity;
+        self.color = None;
+        self
+    }
+
+    /// 中性，灰。
+    pub fn neutral(self) -> Self {
+        self.severity(Severity::Neutral)
+    }
+
+    /// 信息，强调色。
+    pub fn info(self) -> Self {
+        self.severity(Severity::Info)
+    }
+
+    /// 成功。
+    pub fn ok(self) -> Self {
+        self.severity(Severity::Ok)
+    }
+
+    /// 警告。
+    pub fn warn(self) -> Self {
+        self.severity(Severity::Warn)
+    }
+
+    /// 危险。
+    pub fn danger(self) -> Self {
+        self.severity(Severity::Danger)
+    }
+
+    /// 五种以外自己给颜色：字是它，底是它掺淡的，字一样调到对底色够 4.5。
+    pub fn color(mut self, color: Rgba) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    /// 字前面加一个实心的小圆点，和字一个颜色。
+    pub fn dot(mut self) -> Self {
+        self.dot = true;
+        self
+    }
+
+    /// 字色和底色：底是状态色掺淡的，字是状态色调到对底色够 4.5 的。
+    pub(crate) fn colors(&self) -> (Rgba, Rgba) {
+        status_colors(
+            self.palette,
+            self.color
+                .unwrap_or_else(|| self.severity.color(self.palette)),
+        )
+    }
+}
+
+/// 一种颜色当标签用时的字色和底色。字对着「淡底压在 `panel_bg` 上」算对比度：标签平常就摆在面板、
+/// 卡片、表格行上，都是这个底。
+pub(crate) fn status_colors(p: Palette, color: Rgba) -> (Rgba, Rgba) {
+    let bg = Palette::tint(color, TINT);
+    let text = Palette::ensure_contrast(color, Palette::over(bg, p.panel_bg), MIN_CONTRAST);
+    (text, bg)
+}
+
+impl RenderOnce for StatusTag {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let (text, bg) = self.colors();
+        let id = self.id;
+        let named = |suffix: &str| id.as_ref().map(|id| part(id, suffix));
+        let dot = || {
+            let dot = div().flex_shrink_0().size(px(DOT)).rounded_full().bg(text);
+            match named("-dot") {
+                Some(id) => dot.id(id).test_support().into_any_element(),
+                None => dot.into_any_element(),
+            }
+        };
+        let label = {
+            // 文字记一笔，无头测试里按 id 能读到。
+            let label: gpui_kit::Div = div()
+                .min_w_0()
+                .truncate()
+                .child(self.text.clone().test_text(self.text.clone()));
+            match named("-text") {
+                Some(id) => label.id(id).test_support().into_any_element(),
+                None => label.into_any_element(),
+            }
+        };
+        // 底色块：放得下就只有文字那么大；放不下先收缩，文字省略号截断，不把旁边的东西挤走。
+        let tag = div()
+            .min_w_0()
+            .h(px(HEIGHT))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(5.0))
+            .rounded_full()
+            .bg(bg)
+            .text_xs()
+            .text_color(text)
+            .children(self.dot.then(dot))
+            .child(label);
+        let tag = match id {
+            Some(id) => tag.id(id).test_support().into_any_element(),
+            None => tag.into_any_element(),
+        };
+        // 外面这层是为了放进普通的块容器（表格的格子）里：块容器会把块级的子元素拉到自己那么宽，
+        // 而弹性容器里的子元素只有内容那么大。标签自己永远是后一种；外层被拉高时标签居中。
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .min_w(px(0.0))
+            .max_w_full()
+            .child(tag)
+    }
+}

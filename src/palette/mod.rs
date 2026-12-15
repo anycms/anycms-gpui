@@ -140,6 +140,72 @@ impl Palette {
     pub fn contrast(a: Rgba, b: Rgba) -> f32 {
         contrast_ratio(rgba24(a), rgba24(b))
     }
+
+    /// 半透明的颜色铺在不透明底上之后的样子。[`Palette::tint`] 兑出来的淡底自己带透明度，
+    /// 字对它的对比度要对着压平以后的实色算：`Palette::contrast(text, Palette::over(bg, p.panel_bg))`。
+    /// `background` 当成不透明的，不管它自己带多少透明度；`color` 的透明度按它带的算。
+    pub fn over(color: Rgba, background: Rgba) -> Rgba {
+        let a = color.a.clamp(0.0, 1.0);
+        Rgba {
+            r: color.r * a + background.r * (1.0 - a),
+            g: color.g * a + background.g * (1.0 - a),
+            b: color.b * a + background.b * (1.0 - a),
+            a: 1.0,
+        }
+    }
+
+    /// 把一种颜色调到压在 `background` 上看得清为止：它对底色的对比度已经不低于 `floor` 就原样返回；
+    /// 不够的话往黑、往白里挑离底色远的那个方向一档一档地掺（一档是 1/255），掺到刚够为止。
+    /// 浅色的底上字往黑里走，深色的底上往白里走；底色不凑巧、掺到头也够不了的，就给掺到头的那个
+    /// （黑或者白，已经是能到的最高对比度）。透明度按不透明算，`color` 自己的透明度留着。
+    ///
+    /// 给带色的字用：调色板里的语义色（`ok`、`warn`、`danger`）是照实心填充上的白字挑的，拿来当
+    /// 淡底上的字往往不够——参考色板里浅色的绿、橙对淡底只有 2.7 左右，深色的强调色是 3.0。
+    /// [`crate::StatusTag`] 用它保证字对自己的底色够 4.5（和 [`Palette::text_faint`] 是同一条线），
+    /// 别处要往淡底上画带色的字也能拿去用：
+    ///
+    /// ```no_run
+    /// use anycms_gpui::Palette;
+    ///
+    /// # let p: Palette = unimplemented!();
+    /// let bg = Palette::tint(p.warn, 0.16);
+    /// let text = Palette::ensure_contrast(p.warn, Palette::over(bg, p.panel_bg), 4.5);
+    /// ```
+    pub fn ensure_contrast(color: Rgba, background: Rgba, floor: f32) -> Rgba {
+        let bg = rgba24(background);
+        let from = rgba24(color);
+        if contrast_ratio(from, bg) >= floor {
+            return color;
+        }
+        // 往黑还是往白：看哪个和底色差得远。浅色的底往黑里调，深色的往白里调。
+        let to = match contrast_ratio(0xffffff, bg) >= contrast_ratio(0x000000, bg) {
+            true => 0xffffff,
+            false => 0x000000,
+        };
+        // 一档一档地掺，找到刚够的那一档；掺到头都不够就用掺到头的那个。
+        let mixed = (1..=255)
+            .map(|step| mix24(from, to, step as f32 / 255.0))
+            .find(|candidate| contrast_ratio(*candidate, bg) >= floor)
+            .unwrap_or(to);
+        Rgba {
+            r: f32::from((mixed >> 16) as u8) / 255.0,
+            g: f32::from((mixed >> 8) as u8) / 255.0,
+            b: f32::from(mixed as u8) / 255.0,
+            a: color.a,
+        }
+    }
+}
+
+/// `from` 往 `to` 掺 `t`（0 到 1），每个通道按 8 位色阶四舍五入。
+fn mix24(from: u32, to: u32, t: f32) -> u32 {
+    let channel = |shift: u32| {
+        let (a, b) = (
+            f32::from(((from >> shift) & 255) as u8),
+            f32::from(((to >> shift) & 255) as u8),
+        );
+        (((a + (b - a) * t).round() as u32) & 255) << shift
+    };
+    channel(16) | channel(8) | channel(0)
 }
 
 /// 让 gpui-kit 自带构件（输入框的光标和选区、开关、下拉、滑杆、提示、按钮、表格）的配色和这份调色板一致。
