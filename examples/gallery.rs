@@ -1900,7 +1900,7 @@ impl Page {
             ))
             .child(para(
                 p,
-                "· 页签行的样子和页签组共用一套 TabStyle：PortalOptions 里的 tab_style 传内置的 TabVariant，或者自己写的样式。默认是 Raised。".into(),
+                "· 页签行的样子和页签组共用一套 TabStyle：PortalOptions 里的 tab_style 传内置的 TabVariant，或者自己写的样式。默认是 Underline。".into(),
             ))
             .child(para(
                 p,
@@ -2137,7 +2137,7 @@ impl Gallery {
             log_page: RefCell::new(None),
             pages: RefCell::new(Vec::new()),
             notes: RefCell::new(0),
-            tab_style: RefCell::new(TabVariant::Raised),
+            tab_style: RefCell::new(TabVariant::Underline),
         });
         *shared.nav.borrow_mut() = Some(cx.new(|cx| Page::new(Kind::Nav, Rc::clone(&shared), cx)));
         *shared.log_page.borrow_mut() =

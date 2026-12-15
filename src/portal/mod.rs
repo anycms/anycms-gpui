@@ -143,7 +143,7 @@ impl Default for PortalOptions {
             dock_buttons: true,
             floating: true,
             icons: PortalIcons::default(),
-            tab_style: Rc::new(TabVariant::Raised),
+            tab_style: Rc::new(TabVariant::Underline),
         }
     }
 }

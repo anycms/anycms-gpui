@@ -1342,7 +1342,12 @@ fn the_tab_bar_takes_its_look_from_the_options() {
     let bar_height = |window: &Window| window.find("portal-tab-bar").bounds().size.height;
     with(&mut cx, &f, |window, cx| {
         frames(window, cx);
-        assert_eq!(bar_height(window), px(36.0), "默认是凸起的那种");
+        let tab = window.find(tab_id(id(&f.pages[0]))).bounds().size.height;
+        assert_eq!(
+            (bar_height(window), tab),
+            (px(36.0), px(28.0)),
+            "默认是下划线：页签比页签行矮"
+        );
         f.portal.set_options(
             PortalOptions {
                 tab_style: Rc::new(TabVariant::Pill),
