@@ -10,6 +10,9 @@ use gpui_kit::{
 use crate::fields::part;
 use crate::palette::Palette;
 
+use super::skin::{HudSkin, lettered};
+use super::style::HudStyle;
+
 /// 四周的留白、图标和两行字之间的间距；图标的边长、一行字的高。
 const PAD: f32 = 8.0;
 const GAP: f32 = 4.0;
@@ -22,6 +25,8 @@ const RING: f32 = 2.0;
 /// 画面还没出来时的占位块：一个图标、一句话、一行提示，摆在画面的位置上。深色的底 `hud_bg`；没选中时
 /// 一圈细边，选中了描一圈强调色的边（[`HudCard::selected`]）。多大由外层定，占满外层给的地方。
 /// 自己不带状态；要在无头测试里找它就给一个 [`HudCard::id`]。两行字长了都省略号截断，不出块。
+/// 样式跟着 [`HudStyle`] 走（[`HudCard::style`]）：形状、边线、底色、记号里的竖线、字体；
+/// 占位块一排排贴着摆，不发光。
 ///
 /// ```no_run
 /// use anycms_gpui::{HudCard, Palette};
@@ -38,6 +43,7 @@ pub struct HudCard {
     title: SharedString,
     hint: Option<(SharedString, Option<Rgba>)>,
     selected: bool,
+    style: HudStyle,
 }
 
 impl HudCard {
@@ -50,6 +56,7 @@ impl HudCard {
             title: title.into(),
             hint: None,
             selected: false,
+            style: HudStyle::default(),
         }
     }
 
@@ -77,8 +84,14 @@ impl HudCard {
         self
     }
 
-    /// 给它一个 `id`：它自己、图标（加 `-icon`）、两行字（加 `-title`、`-hint`）和选中的那圈边（加 `-ring`）
-    /// 就能在无头测试里按 id 找到。
+    /// 换一套样式：形状、边线、底色、记号里的竖线、字体都照它来。不发光。
+    pub fn style(mut self, style: HudStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// 给它一个 `id`：它自己、图标（加 `-icon`）、两行字（加 `-title`、`-hint`）和选中的那圈边（加 `-ring`，
+    /// 形状要自己画的样式下这圈边是画出来的，没有这个元素）就能在无头测试里按 id 找到。
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
         self
@@ -87,18 +100,18 @@ impl HudCard {
     /// 没选中时那圈细边的颜色。
     #[cfg(test)]
     pub(crate) fn border(&self) -> Rgba {
-        self.palette.hud_line()
+        HudSkin::new(self.style, self.palette).line
     }
 
     /// 选中时描边的颜色。
     #[cfg(test)]
     pub(crate) fn ring(&self) -> Rgba {
-        self.palette.accent_bg
+        HudSkin::new(self.style, self.palette).accent
     }
 }
 
 impl RenderOnce for HudCard {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             id,
             palette: p,
@@ -106,14 +119,20 @@ impl RenderOnce for HudCard {
             title,
             hint,
             selected,
+            style,
         } = self;
+        let mut skin = HudSkin::new(style, p);
+        // 占位块一排排贴着摆，发光会压到隔壁：不发光。
+        skin.style.glow = false;
+        let lettering = skin.lettering(cx);
+        let radius = skin.radius(p, 0.0, false);
         let named = |suffix: &str| id.as_ref().map(|id| part(id, suffix));
         // 内容一层：圆角、裁切都在这一层上，长了的字截断在里头。
+        // 形状要自己画的样式下，底、边（选中时是那圈粗边）、竖线由 `skin.layer` 画在它的下面。
         let body = div()
             .absolute()
             .inset_0()
-            .rounded(p.r_md)
-            .bg(p.hud_bg)
+            .when(skin.is_rect(), |body| body.rounded(radius).bg(skin.fill))
             .overflow_hidden()
             .p(px(PAD))
             .flex()
@@ -122,12 +141,14 @@ impl RenderOnce for HudCard {
             .justify_center()
             .gap(px(GAP))
             .text_center()
+            .text_color(p.hud_text)
+            .children(skin.stripe(BORDER))
             .children(icon.map(|path| {
                 let icon = svg()
                     .path(path)
                     .flex_shrink_0()
                     .size(px(ICON))
-                    .text_color(p.accent_bg);
+                    .text_color(skin.accent);
                 match named("-icon") {
                     Some(id) => icon.id(id).test_support().into_any_element(),
                     None => icon.into_any_element(),
@@ -140,7 +161,6 @@ impl RenderOnce for HudCard {
                     .truncate()
                     .text_xs()
                     .line_height(px(LINE_HEIGHT))
-                    .text_color(p.hud_text)
                     .child(title.clone().test_text(title));
                 match named("-title") {
                     Some(id) => line.id(id).test_support().into_any_element(),
@@ -161,33 +181,41 @@ impl RenderOnce for HudCard {
                     None => line.into_any_element(),
                 }
             }));
+        let body = lettered(body, &lettering);
         let card = div()
             .relative()
             .size_full()
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .child(body)
-            // 边画在内容上面：没选中是一圈细边；选中了再压一圈强调色的粗边，盖在细边上。
-            .child(
+            .children(skin.layer(None, radius, selected))
+            .child(body);
+        // 圆角矩形上边画在内容上面：没选中是一圈细边；选中了再压一圈强调色的粗边，盖在细边上。
+        let card = match skin.is_rect() {
+            false => card,
+            true => card.child(
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded(p.r_md)
+                    .rounded(radius)
                     .border(px(BORDER))
-                    .border_color(p.hud_line()),
-            )
-            .when(selected, |card| {
+                    .border_color(skin.line),
+            ),
+        };
+        let card = match (skin.is_rect(), selected) {
+            (true, true) => {
                 let ring = div()
                     .absolute()
                     .inset_0()
-                    .rounded(p.r_md)
+                    .rounded(radius)
                     .border(px(RING))
-                    .border_color(p.accent_bg);
-                card.child(match named("-ring") {
-                    Some(id) => ring.id(id).test_support().into_any_element(),
-                    None => ring.into_any_element(),
-                })
-            });
+                    .border_color(skin.accent);
+                match named("-ring") {
+                    Some(id) => card.child(ring.id(id).test_support()),
+                    None => card.child(ring),
+                }
+            }
+            _ => card,
+        };
         match id {
             Some(id) => card.id(id).test_support().into_any_element(),
             None => card.into_any_element(),

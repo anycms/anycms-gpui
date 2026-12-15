@@ -228,16 +228,24 @@ impl Edge {
         self.left.is_empty() && self.center.is_empty() && self.right.is_empty()
     }
 
-    /// 摆到画框的一条边上：`top` 是上边，不然是下边。离画框的边 [`super::HUD_INSET`]。
-    pub fn render(self, id: &ElementId, p: Palette, name: &str, top: bool) -> AnyElement {
+    /// 摆到画框的一条边上：`top` 是上边，不然是下边。离画框的边 `inset`（[`super::HUD_INSET`]，
+    /// 切了角的画框上是切掉的那块）。
+    pub fn render(
+        self,
+        id: &ElementId,
+        p: Palette,
+        name: &str,
+        top: bool,
+        inset: f32,
+    ) -> AnyElement {
         div()
             .id(part(id, &format!("-hud-{name}")))
             .test_support()
             .absolute()
-            .left(px(super::HUD_INSET))
-            .right(px(super::HUD_INSET))
-            .when(top, |row| row.top(px(super::HUD_INSET)))
-            .when(!top, |row| row.bottom(px(super::HUD_INSET)))
+            .left(px(inset))
+            .right(px(inset))
+            .when(top, |row| row.top(px(inset)))
+            .when(!top, |row| row.bottom(px(inset)))
             .h(px(ROW))
             .text_color(p.hud_text)
             .child(HudEdge {

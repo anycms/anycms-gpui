@@ -14,14 +14,15 @@ use std::{cell::RefCell, rc::Rc};
 
 use anycms_gpui::{
     BarAnchor, BarStyle, DockPlacement, FIELD_GAP, FilterBar, FloatablePanel, FloatingContent,
-    FloatingEvent, FloatingWindow, FormFooter, FrameStyle, HudBar, HudCard, HudPill, LoadState,
-    LogConsole, LogLine, PageHeader, Palette, Portal, PortalDock, PortalLayout, PortalPanel,
-    PortalTarget, PropertyEmpty, PropertyFilter, PropertyHeader, PropertyPanel, PropertySearch,
-    PropertySections, PropertyStyle, RecordEmpty, RecordTable, Scrim, Severity, Stage, StateView,
-    StatusTag, TabItem, TabLook, TabPlacement, TabSet, TabStyle, TabVariant, angle_field,
-    apply_kit_theme, color_field, color_wheel, field_row, format_hex_color, icon_choice,
-    number_field, property_check, property_group, property_pair, property_panel, property_row,
-    property_switch, secret_field, segmented, select_field, slider_field, text_field, toggle_field,
+    FloatingEvent, FloatingWindow, FormFooter, FrameStyle, HudBar, HudCard, HudPill, HudStyle,
+    LoadState, LogConsole, LogLine, PageHeader, Palette, Portal, PortalDock, PortalLayout,
+    PortalPanel, PortalTarget, PropertyEmpty, PropertyFilter, PropertyHeader, PropertyPanel,
+    PropertySearch, PropertySections, PropertyStyle, RecordEmpty, RecordTable, Scrim, Severity,
+    Stage, StateView, StatusTag, TabItem, TabLook, TabPlacement, TabSet, TabStyle, TabVariant,
+    angle_field, apply_kit_theme, color_field, color_wheel, field_row, format_hex_color,
+    icon_choice, number_field, property_check, property_group, property_pair, property_panel,
+    property_row, property_switch, secret_field, segmented, select_field, slider_field, text_field,
+    toggle_field,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Placement;
@@ -209,6 +210,7 @@ enum Kind {
     Page,
     Console,
     Stage,
+    Hud,
     Log,
     /// 用代码临时加进来的一块面板。
     Note(u32),
@@ -229,6 +231,7 @@ impl Kind {
             Kind::Page => "page",
             Kind::Console => "console",
             Kind::Stage => "stage",
+            Kind::Hud => "hud",
             Kind::Log => "log",
             Kind::Note(_) => "note",
         }
@@ -248,6 +251,7 @@ impl Kind {
             Kind::Page => "页面骨架".into(),
             Kind::Console => "日志控制台".into(),
             Kind::Stage => "预览舞台".into(),
+            Kind::Hud => "HUD 样式".into(),
             Kind::Log => "日志".into(),
             Kind::Note(n) => format!("新面板 {n}"),
         }
@@ -1283,6 +1287,7 @@ impl Render for Page {
             Kind::Page => self.page_page(cx),
             Kind::Console => self.console_page(cx),
             Kind::Stage => self.stage_page(cx),
+            Kind::Hud => self.hud_page(),
             Kind::Log => div()
                 .size_full()
                 .child(self.shared.log.clone())
@@ -4470,6 +4475,196 @@ impl Page {
             ]))
             .into_any_element()
     }
+
+    /// 「HUD 样式」：五套现成的加一块自己调透明的，每块里一座舞台、一块占位块、提示、横栏、小牌。
+    fn hud_page(&self) -> AnyElement {
+        let p = self.shared.palette();
+        // 一块的起步宽度和最小宽度一样：窗口窄了换成一行一块，换了行还是按这个比例分。
+        const WIDE: f32 = 496.0;
+        let cyan = rgb(0x22d3ee);
+        let samples: [(&'static str, &'static str, bool, HudStyle); 6] = [
+            (
+                "plain",
+                "默认 plain：小圆角、一圈细线、调色板给的那个底",
+                false,
+                HudStyle::plain(),
+            ),
+            (
+                "capsule",
+                "胶囊 capsule：两头全圆、不描边",
+                false,
+                HudStyle::capsule(),
+            ),
+            (
+                "broadcast",
+                "导播 broadcast：直角、不透明的底（opacity 1）、左边一条强调色的竖线",
+                false,
+                HudStyle::broadcast(),
+            ),
+            (
+                "sci-fi",
+                "科幻 sci_fi：切角、强调色的描边、发光、字前一截短线；强调色另给了青色",
+                false,
+                HudStyle {
+                    accent: Some(cyan),
+                    ..HudStyle::sci_fi()
+                },
+            ),
+            (
+                "viewfinder",
+                "取景器 viewfinder：四个角的括号、底留七成半、等宽字体；强调色另给了青色",
+                false,
+                HudStyle {
+                    accent: Some(cyan),
+                    ..HudStyle::viewfinder()
+                },
+            ),
+            (
+                "clear",
+                "透明 opacity 0：取景器那套把底色调没，只剩括号和字（配暗画面）",
+                true,
+                HudStyle {
+                    opacity: Some(0.0),
+                    accent: Some(cyan),
+                    ..HudStyle::viewfinder()
+                },
+            ),
+        ];
+        sheet(p, "hud-scroll")
+            .child(heading(p, "HUD 样式"))
+            .child(
+                div()
+                    .max_w(px(1000.0))
+                    .text_sm()
+                    .text_color(p.text_muted)
+                    .child("压在画面上的东西有五套现成的样式（HudStyle）：形状、边线、底色多透明（opacity，0 全透明、1 不透明，不给照调色板）、发光、字前面的记号、字体。提示、横栏、占位块调 .style(..)，实底的小牌调 .hud(..)，舞台调 .style(..) 连画框一起换；颜色还是取自调色板，强调色可以另给。最后一块是拿取景器那套把 opacity 设成 0。"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(12.0))
+                    .children(samples.into_iter().map(|(key, caption, night, look)| {
+                        let named = |suffix: &'static str| {
+                            ElementId::Name(format!("hud-{key}-{suffix}").into())
+                        };
+                        // 舞台：画框跟着样式走，角上和底边压着小牌、提示、横栏。
+                        let stage = Stage::new(p, named("stage"))
+                            .style(look)
+                            .picture(move |w, h, _, _| scenery(w, h, night, None))
+                            .top_left(StatusTag::new(p, "输出").solid().danger().hud(look))
+                            .top_right(
+                                HudPill::new(p, "00:12:34")
+                                    .icon(IconName::Timer.path())
+                                    .style(look),
+                            )
+                            .bottom(
+                                HudBar::new(p)
+                                    .style(look)
+                                    .child("1920×1080")
+                                    .child("60 fps"),
+                            );
+                        // 散件：占位块、小牌、带图标的提示、横栏。它们是压在画面上的东西（字是 `hud_text`，
+                        // 浅色主题里也是白的），所以和舞台一样摆在深色的底上，不直接摆在页面上。
+                        div()
+                            .flex_grow(1.0)
+                            .flex_basis(px(WIDE))
+                            .min_w(px(WIDE))
+                            .p(px(12.0))
+                            .rounded(p.r_md)
+                            .border_1()
+                            .border_color(p.border)
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(div().text_xs().text_color(p.text_muted).child(caption))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_start()
+                                    .gap(px(12.0))
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .w(px(240.0))
+                                            .h(px(128.0))
+                                            .flex()
+                                            .flex_col()
+                                            .child(stage),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .h(px(128.0))
+                                            .p(px(6.0))
+                                            .rounded(p.r_md)
+                                            .bg(p.stage_bg)
+                                            .flex()
+                                            .flex_row()
+                                            .items_start()
+                                            .gap(px(8.0))
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .w(px(64.0))
+                                                    .h(px(116.0))
+                                                    .child(
+                                                        HudCard::new(p, "摄像头")
+                                                            .icon(IconName::Camera.path())
+                                                            .hint("等待首帧")
+                                                            .selected(true)
+                                                            .style(look),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .flex()
+                                                    .flex_col()
+                                                    .items_start()
+                                                    .gap(px(6.0))
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .flex_col()
+                                                            .items_start()
+                                                            .gap(px(4.0))
+                                                            .child(
+                                                                StatusTag::new(p, "直播中")
+                                                                    .solid()
+                                                                    .ok()
+                                                                    .dot()
+                                                                    .hud(look),
+                                                            )
+                                                            .child(
+                                                                StatusTag::new(p, "码率偏高")
+                                                                    .solid()
+                                                                    .warn()
+                                                                    .hud(look),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        HudPill::new(p, "按 F 退出全屏")
+                                                            .icon(IconName::Keyboard.path())
+                                                            .style(look),
+                                                    )
+                                                    .child(
+                                                        HudBar::new(p)
+                                                            .style(look)
+                                                            .child("6.0 Mbps")
+                                                            .child("12 ms"),
+                                                    ),
+                                            ),
+                                    ),
+                            )
+                            .into_any_element()
+                    })),
+            )
+            .into_any_element()
+    }
 }
 
 /// 「预览舞台」页里当画面用的图：白天的山或者夜里的山，按舞台算好的宽、高铺满。
@@ -4726,6 +4921,7 @@ impl Gallery {
             Kind::Page,
             Kind::Console,
             Kind::Stage,
+            Kind::Hud,
         ];
         *shared.pages.borrow_mut() = kinds
             .iter()

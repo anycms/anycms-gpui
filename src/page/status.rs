@@ -5,7 +5,8 @@
 //! 调到达标。文字长了收缩、省略号截断，待在底色块的正中，不把旁边的东西挤走。
 //!
 //! [`StatusTag::solid`] 是实底的小牌（「输出」「预览」）：底是状态色的实色，字是黑白里对底色对比度高的那个，
-//! 压在深浅画面上都看得清。
+//! 压在深浅画面上都看得清。小牌摆在画面上、要跟着 HUD 的样式走的时候再调 [`StatusTag::hud`]：
+//! 形状、字重、字体、发光照样式来，颜色还是状态色的。
 //!
 //! ```no_run
 //! use anycms_gpui::{Palette, StatusTag};
@@ -28,6 +29,7 @@ use gpui_kit::{
 
 use crate::fields::part;
 use crate::palette::Palette;
+use crate::stage::{HudShape, HudSkin, HudStyle, Lettering, lettered};
 
 /// 标签的高。
 const HEIGHT: f32 = 20.0;
@@ -90,6 +92,8 @@ pub struct StatusTag {
     /// 实底的小牌：底是状态色的实色，不是掺淡的。
     solid: bool,
     dot: bool,
+    /// 压在画面上的时候跟着走的 HUD 样式。
+    hud: Option<HudStyle>,
 }
 
 impl StatusTag {
@@ -103,6 +107,7 @@ impl StatusTag {
             color: None,
             solid: false,
             dot: false,
+            hud: None,
         }
     }
 
@@ -164,6 +169,13 @@ impl StatusTag {
         self
     }
 
+    /// 摆在画面上、跟着 HUD 的样式走：形状、字重、字体、发光照 [`HudStyle`] 来，颜色还是状态色的（发光也是）；
+    /// 括号的形状下四个角用字色画。样式里的边线、底色、记号对小牌不起作用，它有自己的（圆点是 `.dot()`）。
+    pub fn hud(mut self, style: HudStyle) -> Self {
+        self.hud = Some(style);
+        self
+    }
+
     /// 字色和底色：淡底的底是状态色掺淡的，字是状态色调到对底色够 4.5 的；实底的底是状态色的实色，
     /// 字是黑白里挑的。
     pub(crate) fn colors(&self) -> (Rgba, Rgba) {
@@ -194,9 +206,12 @@ pub(crate) fn status_colors(p: Palette, color: Rgba) -> (Rgba, Rgba) {
 }
 
 impl RenderOnce for StatusTag {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let (text, bg) = self.colors();
+        let p = self.palette;
         let id = self.id;
+        let hud = self.hud.map(|style| HudSkin::badge(style, p, bg, text));
+        let lettering = hud.map_or_else(Lettering::default, |hud| hud.lettering(cx));
         let named = |suffix: &str| id.as_ref().map(|id| part(id, suffix));
         let dot = || {
             let dot = div().flex_shrink_0().size(px(DOT)).rounded_full().bg(text);
@@ -217,6 +232,7 @@ impl RenderOnce for StatusTag {
             }
         };
         // 底色块：放得下就只有文字那么大；放不下先收缩，文字省略号截断，不把旁边的东西挤走。
+        // 给了 HUD 的样式：圆角跟着形状走（胶囊还是两头全圆），形状要自己画的样式下底和括号由外层那一层画。
         let tag = div()
             .min_w_0()
             .h(px(HEIGHT))
@@ -224,9 +240,23 @@ impl RenderOnce for StatusTag {
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(5.0))
-            .rounded_full()
-            .bg(bg)
+            .gap(px(5.0));
+        let tag = match hud {
+            Some(hud) => {
+                let radius = match hud.style.shape {
+                    HudShape::Rounded => p.r_md,
+                    HudShape::Capsule => px(HEIGHT / 2.0),
+                    _ => px(0.0),
+                };
+                let tag = tag.rounded(radius);
+                match hud.is_rect() {
+                    true => tag.bg(bg),
+                    false => tag,
+                }
+            }
+            None => tag.rounded_full().bg(bg),
+        };
+        let tag = lettered(tag, &lettering)
             .text_xs()
             .text_color(text)
             .children(self.dot.then(dot))
@@ -237,12 +267,8 @@ impl RenderOnce for StatusTag {
         };
         // 外面这层是为了放进普通的块容器（表格的格子）里：块容器会把块级的子元素拉到自己那么宽，
         // 而弹性容器里的子元素只有内容那么大。标签自己永远是后一种；外层被拉高时标签居中。
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .min_w(px(0.0))
-            .max_w_full()
-            .child(tag)
+        // 跟着 HUD 的样式走的时候，发光留的地方、要自己画的形状也包在这层里。
+        hud.unwrap_or_else(|| HudSkin::new(HudStyle::default(), p))
+            .wrapped(p, tag, HEIGHT)
     }
 }

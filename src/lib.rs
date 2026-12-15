@@ -14,7 +14,7 @@
 //! `portal` 是可以自由划分的区域（里面的面板也能浮出去），`tabset` 是页签组，
 //! `table` 是列表表格（底下是 gpui-kit 的表格，加载、没数据、排序、选中都包好了），
 //! `page` 是页面骨架（页头、状态标签、筛选条、页面状态），`console` 是日志控制台（只画看得见的行、贴着最新、长的行换行），
-//! `stage` 是预览舞台和压在画面上的东西（画面按比例缩放居中、遮罩、HUD）。
+//! `stage` 是预览舞台和压在画面上的东西（画面按比例缩放居中、遮罩、HUD，五套现成的 HUD 样式 `HudStyle`）。
 //!
 //! 一个属性面板（[`PropertyPanel`]）：顶上是选中对象的标题和搜索框，下面一节一节可折叠的分节，
 //! 每节里是「名称 + 控件」的行；样子由 [`PropertyStyle`] 定，四套现成的（游戏引擎的检查器、设计工具、
@@ -131,7 +131,10 @@ pub use props::{
     property_pair, property_panel, property_row, property_section, property_section_body,
     property_segments, property_span, property_switch, property_toggle,
 };
-pub use stage::{HUD_INSET, HudBar, HudCard, HudPill, Scrim, Stage, fit_aspect_size};
+pub use stage::{
+    HUD_INSET, HudBar, HudCard, HudFont, HudLine, HudMarker, HudPill, HudShape, HudStyle, Scrim,
+    Stage, fit_aspect_size,
+};
 pub use table::{CellRenderer, RecordEmpty, RecordTable, TextRenderer};
 pub use tabset::{
     Band, BarAnchor, BarStyle, Fillet, FrameStyle, Indicator, IndicatorAnchor, SIDE_WIDTH, TabItem,

@@ -5,20 +5,26 @@ use std::rc::Rc;
 use gpui_kit::base::{RoundedFrameCover, TestTextExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    RenderOnce, Rgba, SharedString, Styled as _, TestSupportExt as _, Window, container_query, div,
-    px,
+    AnyElement, App, Bounds, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, RenderOnce, Rgba, SharedString, Styled as _, TestSupportExt as _, Window, canvas,
+    container_query, div, point, px,
 };
 
 use crate::fields::part;
 use crate::palette::Palette;
 
+use super::skin::{HudSkin, Lettering, brackets, lettered, paint_polygon, snapped, stroke_cut};
+use super::style::{HudLine, HudShape, HudStyle};
 use super::{Scrim, edge::Edge};
 
 /// HUD 离画框的边这么多。
 pub const HUD_INSET: f32 = 6.0;
 /// 画框一圈边的宽。
 const BORDER: f32 = 1.0;
+/// 画框切角时切多大；切了角的画框上 HUD 离边也这么远，不让切掉的角压着。
+pub(crate) const FRAME_CUT: f32 = 16.0;
+/// 画框四个角上括号的臂多长。
+const FRAME_ARM: f32 = 18.0;
 /// 没有画面时中间那段话：标题和提示之间的间距、左右各留的空白、提示最多几行。
 const MESSAGE_GAP: f32 = 4.0;
 const MESSAGE_PAD: f32 = 12.0;
@@ -69,6 +75,7 @@ pub struct Stage {
     scrim: Option<Scrim>,
     /// 舞台底下那块的颜色，盖圆角外面那一小块用。
     backdrop: Rgba,
+    style: Option<HudStyle>,
     top: Edge,
     bottom: Edge,
 }
@@ -84,6 +91,7 @@ impl Stage {
             message: None,
             scrim: None,
             backdrop: palette.panel_bg,
+            style: None,
             top: Edge::new(),
             bottom: Edge::new(),
         }
@@ -92,10 +100,19 @@ impl Stage {
     /// 舞台底下那块的颜色，圆角外面那一小块拿它盖住。
     ///
     /// gpui 裁东西只认直角，画面铺到角上时，圆弧外面会露出画面的方角；舞台在四个角上拿这个颜色把那一小块盖掉，
-    /// 看上去就是沿着圆弧裁的。默认是调色板的 `panel_bg`，也就是页签页内容框的底色：舞台摆在页签页里不用调；
-    /// 摆在别的底色上（浮出的窗口是 `app_bg`，或者自己画的卡片）就告诉它，不然四个角上会露一点别的颜色。
+    /// 看上去就是沿着圆弧裁的（切角的样式下盖掉的是切掉的那两个角）。默认是调色板的 `panel_bg`，也就是
+    /// 页签页内容框的底色：舞台摆在页签页里不用调；摆在别的底色上（浮出的窗口是 `app_bg`，或者自己画的卡片）
+    /// 就告诉它，不然四个角上会露一点别的颜色。
     pub fn backdrop(mut self, color: impl Into<Rgba>) -> Self {
         self.backdrop = color.into();
+        self
+    }
+
+    /// 换一套 HUD 的样式（[`HudStyle`]），画框跟着走：圆角、切角，或者四个角上画括号；边线是强调色的时候
+    /// 画框的细线也换成强调色。压在上面的东西是应用给的，要它们跟着换，各自再调 `.style(..)`。
+    /// 切角的画框上 HUD 离边 16 像素（默认 6），不让切掉的角压着。不给就是小圆角的画框。
+    pub fn style(mut self, style: HudStyle) -> Self {
+        self.style = Some(style);
         self
     }
 
@@ -175,8 +192,30 @@ impl Stage {
     }
 }
 
+/// 切了角的画框：切掉的两个角拿舞台底下的颜色盖住（画面是按直角裁的），再沿着切了角的边描一圈。
+fn paint_cut_frame(window: &mut Window, frame: Bounds<Pixels>, backdrop: Rgba, line: Rgba) {
+    let frame = snapped(frame, window.scale_factor());
+    // 多盖一点，描边压在它上面，接缝处不漏。
+    let reach = FRAME_CUT + 0.75;
+    for (x, y, dx, dy) in [
+        (frame.left(), frame.top(), 1.0, 1.0),
+        (frame.right(), frame.bottom(), -1.0, -1.0),
+    ] {
+        paint_polygon(
+            window,
+            &[
+                point(x, y),
+                point(x + px(reach * dx), y),
+                point(x, y + px(reach * dy)),
+            ],
+            backdrop,
+        );
+    }
+    stroke_cut(window, frame, FRAME_CUT, 1.0, line);
+}
+
 impl RenderOnce for Stage {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             id,
             palette: p,
@@ -185,13 +224,34 @@ impl RenderOnce for Stage {
             message,
             scrim,
             backdrop,
+            style,
             top,
             bottom,
         } = self;
-        let inner = (f32::from(p.r_md) - BORDER).max(0.0);
-        let cover = RoundedFrameCover::uniform(p.r_md)
+        let skin = style.map(|style| HudSkin::new(style, p));
+        let shape = style.map_or(HudShape::Rounded, |style| style.shape);
+        // 画框的圆角：胶囊在画框上是大圆角；直角、切角、括号都是直角的。
+        let radius = match shape {
+            HudShape::Rounded => p.r_md,
+            HudShape::Capsule => p.r_lg,
+            _ => px(0.0),
+        };
+        let cut = matches!(shape, HudShape::Cut);
+        // 画框总有一圈细线：样式的边线是强调色的时候换成强调色。
+        let line = match style.map(|style| style.line) {
+            Some(HudLine::Accent) => skin.map_or(p.border, |skin| skin.accent),
+            _ => p.border,
+        };
+        // 切了角的画框上 HUD 离边远一些，不让切掉的角压着。
+        let inset = match cut {
+            true => FRAME_CUT,
+            false => HUD_INSET,
+        };
+        let inner = (f32::from(radius) - BORDER).max(0.0);
+        let cover = RoundedFrameCover::uniform(radius)
             .frame_border(px(BORDER))
             .backdrop(backdrop.into());
+        let lettering = skin.map_or_else(Lettering::default, |skin| skin.lettering(cx));
         // 有画面：等布局完，知道画框多大了，再按比例算出画面的尺寸去画。
         // 底下是 gpui 自己的 `container_query`：内容到布局之后才建，所以同一帧就是准的。
         let content: AnyElement = match picture {
@@ -226,45 +286,81 @@ impl RenderOnce for Stage {
                 .into_any_element()
             }
             None => match message {
-                Some((title, hint)) => div()
-                    .id(part(&id, "-message"))
-                    .test_support()
-                    .absolute()
-                    .inset_0()
-                    .px(px(MESSAGE_PAD))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(MESSAGE_GAP))
-                    .child(
-                        div()
-                            .id(part(&id, "-title"))
-                            .test_support()
-                            .min_w_0()
-                            .max_w_full()
-                            .truncate()
-                            .text_sm()
-                            .text_color(p.hud_text)
-                            .child(title.clone().test_text(title)),
-                    )
-                    .when(!hint.is_empty(), |block| {
-                        block.child(
+                Some((title, hint)) => lettered(
+                    div()
+                        .id(part(&id, "-message"))
+                        .test_support()
+                        .absolute()
+                        .inset_0()
+                        .px(px(MESSAGE_PAD))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(MESSAGE_GAP))
+                        .child(
                             div()
-                                .id(part(&id, "-hint"))
+                                .id(part(&id, "-title"))
                                 .test_support()
                                 .min_w_0()
                                 .max_w_full()
-                                .line_clamp(MESSAGE_HINT_LINES)
-                                .text_center()
-                                .text_xs()
-                                .text_color(p.hud_muted())
-                                .child(hint.clone().test_text(hint)),
+                                .truncate()
+                                .text_sm()
+                                .text_color(p.hud_text)
+                                .child(title.clone().test_text(title)),
                         )
-                    })
-                    .into_any_element(),
+                        .when(!hint.is_empty(), |block| {
+                            block.child(
+                                div()
+                                    .id(part(&id, "-hint"))
+                                    .test_support()
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .line_clamp(MESSAGE_HINT_LINES)
+                                    .text_center()
+                                    .text_xs()
+                                    .text_color(p.hud_muted())
+                                    .child(hint.clone().test_text(hint)),
+                            )
+                        }),
+                    &lettering,
+                )
+                .into_any_element(),
                 None => div().into_any_element(),
             },
+        };
+        // 画框上要自己画的那一层，盖在最上面：切角是盖掉两个角、描一圈边；括号是四个角上的括号。
+        let decor = match shape {
+            HudShape::Cut => Some(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| paint_cut_frame(window, bounds, backdrop, line),
+                )
+                .absolute()
+                .inset_0()
+                .into_any_element(),
+            ),
+            HudShape::Bracket => {
+                let accent = skin.map_or(p.accent_bg, |skin| skin.accent);
+                Some(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, (), window, _| {
+                            brackets(
+                                window,
+                                snapped(bounds, window.scale_factor()),
+                                FRAME_ARM,
+                                1.0,
+                                accent,
+                            )
+                        },
+                    )
+                    .absolute()
+                    .inset_0()
+                    .into_any_element(),
+                )
+            }
+            _ => None,
         };
         div()
             .id(id.clone())
@@ -277,22 +373,22 @@ impl RenderOnce for Stage {
             .flex()
             .flex_col()
             .bg(p.stage_bg)
-            .rounded(p.r_md)
-            .border_1()
-            .border_color(p.border)
+            .rounded(radius)
+            // 切了角的画框边是自己描的，不占地方：画面铺满整个画框。
+            .when(!cut, |frame| frame.border_1().border_color(line))
             .overflow_hidden()
             .text_color(p.hud_text)
             .child(content)
             .children(scrim)
             .when(!top.is_empty(), |frame| {
-                frame.child(top.render(&id, p, "top", true))
+                frame.child(top.render(&id, p, "top", true, inset))
             })
             .when(!bottom.is_empty(), |frame| {
-                frame.child(bottom.render(&id, p, "bottom", false))
+                frame.child(bottom.render(&id, p, "bottom", false, inset))
             })
             // 最后盖圆角：底下是 gpui-kit 的 `RoundedFrameCover`。带边框的元素里，子元素本来就画不到边框那一圈，
             // 所以要盖的只有边框里头、圆弧外头那一小块。盖板靠「往上挪一个自己的高」回到框的顶上，
-            // 前面得先摆一块和它一样高的占位（gpui-kit 自己也这么摆）。
+            // 前面得先摆一块和它一样高的占位（gpui-kit 自己也这么摆）。直角的画框上它什么都不画。
             .child(
                 div()
                     .absolute()
@@ -300,5 +396,6 @@ impl RenderOnce for Stage {
                     .child(div().size_full())
                     .child(cover),
             )
+            .children(decor)
     }
 }

@@ -11,7 +11,7 @@
 - **table**: a record table for list pages — columns, a row count and cell renderers go in, selection, sorting and double-clicks come back out, with loading, empty and failed states on board.
 - **page**: page skeleton pieces — `PageHeader` (breadcrumbs, title, a status tag, right-aligned actions and a description line), `StatusTag` (five severities whose text is tuned to a 4.5:1 contrast on its own tint), `FilterBar` (search, filters, right-aligned actions, removable condition chips) and `StateView` (loading, empty, failed and ready looks for a panel that is not a table).
 - **console**: a log console — a row count and a line renderer go in; rows wrap instead of truncating, only the visible rows are painted, and the view follows the newest line until the user scrolls up (a "back to latest" button resumes).
-- **stage**: a preview stage — a dark rounded frame that fills the space it is given; the picture is scaled to a ratio and centred (the `fit_aspect_size` helper is public), with a centred message while there is no picture, a `Scrim` overlay and HUD slots at the four corners and on the top and bottom edges (`HudPill`, `HudBar`, `HudCard`, `StatusTag::solid`).
+- **stage**: a preview stage — a dark rounded frame that fills the space it is given; the picture is scaled to a ratio and centred (the `fit_aspect_size` helper is public), with a centred message while there is no picture, a `Scrim` overlay and HUD slots at the four corners and on the top and bottom edges (`HudPill`, `HudBar`, `HudCard`, `StatusTag::solid`). The HUD pieces and the stage frame take a `HudStyle`: five built-in looks (plain, capsule, broadcast, sci-fi, viewfinder) with a configurable background opacity and accent colour.
 
 Run `cargo run --example gallery` to see every component in one window (add a page name such as `fields` to open on that page, `light` for the light theme, `split` for a layout with every dock open). The property panel page switches between the four layouts live.
 
@@ -41,7 +41,7 @@ anycms-gpui 是给 GPUI 桌面应用用的通用界面组件，只依赖 `gpui-k
 | [`table`](src/table/mod.rs) | 列表表格：`RecordTable`、空状态 `RecordEmpty` |
 | [`page`](src/page/mod.rs) | 页面骨架：页头 `PageHeader`；状态标签 `StatusTag`、`Severity`；筛选条 `FilterBar`、条件条 `FilterChip`；页面状态 `StateView`、`LoadState` |
 | [`console`](src/console/mod.rs) | 日志控制台：`LogConsole`、级别 `LogLevel`、一行 `LogLine` |
-| [`stage`](src/stage/mod.rs) | 预览舞台：`Stage`、算画面尺寸 `fit_aspect_size`；压在画面上的 HUD：提示 `HudPill`、横栏 `HudBar`、占位块 `HudCard`；遮罩 `Scrim` |
+| [`stage`](src/stage/mod.rs) | 预览舞台：`Stage`、算画面尺寸 `fit_aspect_size`；压在画面上的 HUD：提示 `HudPill`、横栏 `HudBar`、占位块 `HudCard`；遮罩 `Scrim`；HUD 的样式 `HudStyle` |
 
 ## 调色板
 
@@ -515,6 +515,7 @@ StatusTag::new(p, "输出").solid().danger()      // 实底的小牌，压在预
 | `.color(rgb(0x6b7280))` | 五种以外自己给颜色：字是它，底是它掺淡的，字一样调到够 4.5 |
 | `.solid()` | 实底的小牌（「输出」「直播中」），压在预览画面上用：底是状态色的实色、不透明，深浅画面上都看得清；字是黑白里对底色对比度高的那个，不够 4.5 再调。和 `.severity(..)`、`.color(..)`、`.dot()` 一起用，形状和淡底的一样 |
 | `.dot()` | 字前面加一个实心的小圆点，和字一个颜色 |
+| `.solid().hud(look)` | 实底的小牌摆在预览画面上、跟着 HUD 的样式走：形状、字重、字体、发光照 [`HudStyle`](#hud-的样式) 来，颜色还是状态色的。不给就是两头全圆的样子 |
 | `.id("order-status-3")` | 标签自己不带状态，不用 `id`。给了它，标签、圆点（加 `-dot`）和文字（加 `-text`）就能在无头测试里按 id 找到 |
 | `Severity::color(palette)` | 这种状态在调色板里的颜色；`Severity::all()` 是全部五种 |
 | `Palette::over(淡底, panel_bg)` | 半透明的颜色铺在不透明底上之后的实色。算淡底上的字够不够对比度，要对着它算 |
@@ -631,7 +632,7 @@ LogConsole::new(p, "run-log")
 
 ## 预览舞台和 HUD
 
-`Stage` 是预览画面、缩略图、拖动中的画面那一块「深色的画框，画面摆在中间，上面压着几样东西」。画框多大由外层定，圆角带边、底色是 `stage_bg`，里面的东西出不了框；画面按给的比例缩放、居中，放不下的地方露出舞台的底色，没有画面时正中写一段话。画面是应用的：舞台每帧把算好的宽、高交给应用的一个闭包。压在画面上的几样小东西都是不带状态的构件，颜色只取调色板的 `hud_bg`、`hud_text`。
+`Stage` 是预览画面、缩略图、拖动中的画面那一块「深色的画框，画面摆在中间，上面压着几样东西」。画框多大由外层定，圆角带边、底色是 `stage_bg`，里面的东西出不了框；画面按给的比例缩放、居中，放不下的地方露出舞台的底色，没有画面时正中写一段话。画面是应用的：舞台每帧把算好的宽、高交给应用的一个闭包。压在画面上的几样小东西都是不带状态的构件，颜色只取调色板的 `hud_bg`、`hud_text`。它们和画框的样子都能换，见下面的[HUD 的样式](#hud-的样式)。
 
 ```rust
 use anycms_gpui::{HudBar, HudPill, Palette, Scrim, Stage, StatusTag};
@@ -658,12 +659,14 @@ Scrim::new(p).id("stop-scrim").on_click(close).child(confirm_box)
 | `.picture(f)` | 怎么画画面：每一帧调一次 `f(宽, 高, window, cx)`，宽、高已经按 `.fit` 算好，多半给的是 `img(..).w(w).h(h)`。画框多大要到布局之后才知道，所以也是布局之后才调，同一帧画出来的尺寸就是准的。画面还没来的时候不给 `.picture`，才画 `.message` 那段话 |
 | `.message("预览已暂停", "提示")` | 没有画面时正中写的一段话：一行标题、一段提示（次要文字的颜色，长了换行，最多三行）。提示可以给空的 |
 | `.scrim(scrim)` | 盖在画面（或者中间那段话）上的遮罩，压在 HUD 的下面 |
+| `Stage::new(palette, "program").style(look)` | 换一套 HUD 的样式，画框跟着走：圆角、切角，或者四个角上画括号。见[HUD 的样式](#hud-的样式) |
 | `.top_left(东西)`、`.top(东西)`、`.top_right(东西)` | HUD 钉在上边：左上角、正中、右上角，离边 6 像素。`bottom_left`、`bottom`、`bottom_right` 是下边同名的三个写法 |
 | `.top_left(a).top_left(b)` | 同一个槽里放几样，从左到右排。窄了放不下时长的先截断，短的还是原样，都不出框 |
 | `.backdrop(rgb(0x1c2028))` | 舞台底下那块的颜色。画面铺到角上时，圆弧外面会露出画面的方角，舞台在四个角上拿这个颜色盖住。默认是 `panel_bg`（页签页内容框的底色），舞台摆在别的底色上（浮出的窗口、自己画的卡片）就告诉它 |
 | `fit_aspect_size(avail_w, avail_h, aspect)` | 在可用区域里保持比例能放下的最大 `(宽, 高)`，舞台给画面算尺寸用的；自己摆一块按比例缩放的东西也能用。宽、高不到 1 的当成 1，比例不到 0.05 的当成 0.05，NaN、无穷也照下限算 |
 | `HudPill::new(palette, "按 Esc 或 F 退出全屏")` | 一枚提示：`hud_bg` 的底、细线的边、`hud_text` 的字。`.icon("icons/keyboard.svg")` 在字前面加一个小图标；文字长了截断，字待在牌子的正中 |
 | `HudBar::new(palette).child("1920×1080").child("60 fps")` | 一条横栏，放几个数字：等宽字体，格子之间一根细线，窄了长的格子先截断。`.font_family("Menlo")` 换字体，默认取 gpui-kit 主题的等宽字体 |
+| `HudPill::new(..).style(look)`、`HudBar::new(palette).style(look)`、`HudCard::new(..).style(look)` | 换一套 HUD 的样式（形状、边线、底色的透明度、发光、记号）。不给就是上表的样子。见[HUD 的样式](#hud-的样式) |
 | `HudCard::new(palette, "摄像头").icon(path).hint("等待首帧")` | 画面还没出来时的占位块：图标、标题、一行提示。占满外层给的地方，外层要定宽高；文字长了截断 |
 | `HudCard::new(..).selected(true)` | 选中的描一圈强调色，没选中的是一圈细线，占位块的大小不跟着变 |
 | `HudCard::new(..).hint_color(palette.warn)` | 提示换成别的颜色（「窗口关了」用警告色）；默认是次要文字那一档 |
@@ -681,6 +684,67 @@ Scrim::new(p).id("stop-scrim").on_click(close).child(confirm_box)
 - 元素 id：画框是 `id`，画面层是它加 `-picture`，中间那段话是 `-message`（标题 `-title`、提示 `-hint`），上下两条 HUD 是 `-hud-top`、`-hud-bottom`；`HudPill` 的图标和文字各加 `-icon`、`-text`；`HudBar` 的格子是 `-cell-序号`；`HudCard` 的图标、标题、提示、选中时那圈边各加 `-icon`、`-title`、`-hint`、`-ring`；遮罩正中的内容是 `Scrim` 的 `id` 加 `-content`。
 
 截图里画面是 gallery 用色块画的样例（应用给的是自己的一帧），遮罩里的确认框和它上面的按钮、第三行三张带边框的卡片也是 gallery 摆的。第三行左边卡片里那块窄舞台摆在应用背景色上（不是页面的底色），调了 `.backdrop(p.app_bg)`。
+
+### HUD 的样式
+
+压在画面上的东西有好几套样子，由 `HudStyle` 说：边角的形状、边线、底色多透明、外面发不发光、字前面的记号、字体和字重。五套现成的，也能拿一套来改几个字段。颜色还是都从调色板取（`hud_bg`、`hud_text`），强调色和底色的透明度可以另给。不给样式的构件还是以前那个样子。
+
+```rust
+use anycms_gpui::{HudBar, HudPill, HudStyle, Palette, Stage, StatusTag};
+use gpui_kit::rgb;
+
+// 现成的科幻那套，强调色另给了青色。
+let hud = HudStyle { accent: Some(rgb(0x22d3ee)), ..HudStyle::sci_fi() };
+Stage::new(p, "program").style(hud)                    // 画框跟着走
+    .top_left(StatusTag::new(p, "输出").solid().danger().hud(hud))
+    .top(HudPill::new(p, "按 Esc 或 F 退出全屏").style(hud))
+    .bottom(HudBar::new(p).style(hud).child("1920×1080").child("60 fps"))
+
+// 拿一套来改：底色只留四成，能看见底下的画面；换成 Some(0.0) 就一点都不铺。
+let glass = HudStyle { opacity: Some(0.4), ..HudStyle::viewfinder() };
+```
+
+![HUD 的样式](docs/screenshots/hud.png)
+
+| 写法 | 长相 |
+| --- | --- |
+| `HudStyle::plain()` | 默认的那一套：小圆角、一圈细线、调色板给的那个底 |
+| `HudStyle::capsule()` | 胶囊：两头全圆、不描边 |
+| `HudStyle::broadcast()` | 导播：直角、不透明的底、左边一条强调色的竖线 |
+| `HudStyle::sci_fi()` | 科幻：切角（左上、右下各切掉一个 45° 的角）、强调色的描边、外面一圈发光、字前一截短线 |
+| `HudStyle::viewfinder()` | 取景器：只画四个角的括号、底留七成半、等宽字体 |
+| `HudStyle { accent: Some(rgb(0x22d3ee)), ..HudStyle::sci_fi() }` | 拿一套来改：只动写出来的字段 |
+
+| 字段 | 意思 |
+| --- | --- |
+| `shape: HudShape` | 边角的形状：`Rounded`（默认）、`Capsule`、`Square`、`Cut`、`Bracket` |
+| `line: HudLine` | 边线：`Hairline`（默认，`hud_text` 掺淡的细线）、`Accent`（强调色）、`None`。括号的形状下不起作用，括号永远是强调色的 |
+| `opacity: Option<f32>` | 底色多不透明：`Some(0.0)` 全透明（一点底都不铺，只有边线、括号和字压在画面上），`Some(1.0)` 不透明，中间是小数；`None`（默认）照调色板的 `hud_bg`，它自带多少透明就多少。只动透明度、不动颜色；超出的截到 0、1，不是一个数的当作没给 |
+| `glow: bool` | 外面一圈发光：强调色的，小牌上是状态色。默认没有 |
+| `marker: HudMarker` | 字前面的记号：`None`（默认）、`Tick`（一截短线）、`Stripe`（贴着左边的一整条竖线） |
+| `font: HudFont`、`weight: FontWeight` | 字体是 `Ui`（默认，gpui-kit 主题的界面字体）还是 `Mono`（等宽）；字重默认是平常的 |
+| `accent: Option<Rgba>` | 强调色：边线、括号、记号、发光用的；`None`（默认）用调色板的 `accent_bg` |
+
+哪儿认它：
+
+| 构件 | 写法 | 跟着样式走的 |
+| --- | --- | --- |
+| 提示 `HudPill`、横栏 `HudBar` | `.style(look)` | 形状、边线、底色（连同透明度）、发光、记号、字重、字体（横栏里永远是等宽的） |
+| 占位块 `HudCard` | `.style(look)` | 形状、边线、底色、记号里的竖线、字体、字重。占位块一排排贴着摆，不发光；选中时那圈粗边是强调色 |
+| 实底的小牌 | `StatusTag::new(..).solid().hud(look)` | 形状、字重、字体、发光；颜色还是状态色的，发光也是。样式里的边线、底色（透明度）、记号对小牌不起作用，它有自己的 |
+| 舞台 `Stage` | `.style(look)` | 画框：圆角跟着形状走（胶囊在画框上是大圆角）；切角的画框左上、右下各切一个 16 像素的角；括号的画框四个角上画 18 像素长的括号。边线是 `Accent` 的时候画框的细线换成强调色，别的都是调色板的 `border`。`opacity`、`glow`、记号只管压在上面的东西，不管画框 |
+
+其余的：
+
+- **压在上面的东西是应用给的**：舞台换了样式，它们不会自己跟着换，各自再调 `.style(look)`、`.hud(look)`。
+- **透明**：`opacity` 越低字越依赖画面，压在亮画面上要自己掂量；全透明的配暗画面最好看（截图右下角那块）。发光只画在底色块外头，底色调得再透明也不会被它染上一层。
+- **发光占的地方在底色块外头**：发光的构件在 HUD 离画框的边上、相邻两样之间各多让出 4 像素，自己的大小不变。
+- **切角的画框**上 HUD 离边 16 像素（默认 6），不让切掉的角压着；切掉的两个角拿 `Stage::backdrop` 的颜色盖住。
+- **括号的形状**下小牌的括号用字色画（红、橙、绿的小牌上是黑的）：它是小牌上对比度最高的那个颜色。
+- **大小不随样式变**：字体、字重、记号一样的话，换形状、换边线、换透明度，构件的宽高都不变。
+- 切角、括号和发光是拿 gpui 的路径、色块自己画的（`canvas`），圆角矩形的底和边还是普通的 `div`。
+
+截图是 gallery 的「HUD 样式」页：五套现成的加一块透明的，每块里一座舞台和摆在深色底上的几样散件；科幻、取景器、透明那三块的强调色另给了青色，透明那块配的是暗画面。
 
 ## 提示
 

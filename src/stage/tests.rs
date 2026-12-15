@@ -8,10 +8,13 @@ use gpui_kit::component::button::Button;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Rgba, Styled as _,
-    TestAppContext, TestSupportExt as _, Window, div, point, px, rgb, size,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Rgba,
+    ScaledPixels, Styled as _, TestAppContext, TestSupportExt as _, Window, div, point, px, rgb,
+    size,
 };
 
+use super::frame::FRAME_CUT;
+use super::skin::{GLOW_PAD, HudSkin, chamfer};
 use super::{edge::share, *};
 use crate::StatusTag;
 use crate::palette::{Palette, test_palette};
@@ -257,6 +260,8 @@ enum Show {
     Cards,
     /// 几枚提示、几条横栏，宽的窄的都有。
     Pieces,
+    /// 提示、横栏、实底的小牌、占位块各几样：看每套样式画出来什么样。
+    Styles,
 }
 
 fn stage(
@@ -307,6 +312,8 @@ struct Host {
     state: Rc<State>,
     dark: bool,
     show: Show,
+    /// 压在画面上的东西用哪套 HUD 的样式。
+    style: HudStyle,
 }
 
 impl Host {
@@ -323,7 +330,8 @@ impl Host {
         else {
             unreachable!("只有舞台用得上")
         };
-        let mut stage = Stage::new(p, "stage");
+        let (look, p) = (self.style, p);
+        let mut stage = Stage::new(p, "stage").style(look);
         if let Some(aspect) = fit {
             stage = stage.fit(aspect);
         }
@@ -344,36 +352,48 @@ impl Host {
             Hud::None => {}
             Hud::All => {
                 stage = stage
-                    .top_left(StatusTag::new(p, "输出").solid().danger().id("hud-tl"))
-                    .top(HudPill::new(p, "按 Esc 或 F 退出全屏").id("hud-tc"))
-                    .top_right(StatusTag::new(p, "预览").solid().info().id("hud-tr"))
-                    .bottom_left(HudPill::new(p, "00:12:34").id("hud-bl"))
+                    .top_left(tag(p, "输出", look).danger().id("hud-tl"))
+                    .top(
+                        HudPill::new(p, "按 Esc 或 F 退出全屏")
+                            .style(look)
+                            .id("hud-tc"),
+                    )
+                    .top_right(tag(p, "预览", look).info().id("hud-tr"))
+                    .bottom_left(HudPill::new(p, "00:12:34").style(look).id("hud-bl"))
                     // 左下角两样：多调几次是从左到右排。
-                    .bottom_left(HudPill::new(p, "1080p").id("hud-bl2"))
+                    .bottom_left(HudPill::new(p, "1080p").style(look).id("hud-bl2"))
                     .bottom(
                         HudBar::new(p)
+                            .style(look)
                             .child("1920×1080")
                             .child("60 fps")
                             .id("hud-bc"),
                     )
-                    .bottom_right(StatusTag::new(p, "直播中").solid().ok().dot().id("hud-br"));
+                    .bottom_right(tag(p, "直播中", look).ok().dot().id("hud-br"));
             }
             Hud::LongCorner => {
                 stage = stage
-                    .top_left(HudPill::new(p, LONG).id("hud-long"))
-                    .top_left(StatusTag::new(p, "输出").solid().danger().id("hud-badge"))
-                    .top_right(HudPill::new(p, "00:12:34").id("hud-clock"))
-                    .bottom(HudBar::new(p).child(LONG).child("60 fps").id("hud-stats"));
+                    .top_left(HudPill::new(p, LONG).style(look).id("hud-long"))
+                    .top_left(tag(p, "输出", look).danger().id("hud-badge"))
+                    .top_right(HudPill::new(p, "00:12:34").style(look).id("hud-clock"))
+                    .bottom(
+                        HudBar::new(p)
+                            .style(look)
+                            .child(LONG)
+                            .child("60 fps")
+                            .id("hud-stats"),
+                    );
             }
             Hud::LongCentre => {
                 stage = stage
-                    .top_left(StatusTag::new(p, "输出").solid().danger().id("hud-badge"))
-                    .top_right(HudPill::new(p, "00:12:34").id("hud-clock"))
-                    .top(HudPill::new(p, LONG).id("hud-center"));
+                    .top_left(tag(p, "输出", look).danger().id("hud-badge"))
+                    .top_right(HudPill::new(p, "00:12:34").style(look).id("hud-clock"))
+                    .top(HudPill::new(p, LONG).style(look).id("hud-center"));
             }
             Hud::Low => {
                 stage = stage.bottom(
                     HudBar::new(p)
+                        .style(look)
                         .child("1920×1080")
                         .child("60 fps")
                         .id("hud-low"),
@@ -389,7 +409,7 @@ impl Host {
                         .on_click(move |_, _, _| clicks.set(clicks.get() + 1))
                 };
                 stage = stage
-                    .top_left(HudPill::new(p, LONG).id("hud-long"))
+                    .top_left(HudPill::new(p, LONG).style(look).id("hud-long"))
                     .top_left(count("hud-button"))
                     .bottom_right(count("hud-button-low"));
             }
@@ -436,6 +456,7 @@ impl Render for Host {
                         HudCard::new(p, "摄像头")
                             .icon("icons/camera.svg")
                             .hint("正在等待画面帧…")
+                            .style(self.style)
                             .id("card-plain"),
                     ))
                     .child(boxed(
@@ -445,12 +466,16 @@ impl Render for Host {
                             .icon("icons/monitor.svg")
                             .hint("正在等待画面帧…")
                             .selected(true)
+                            .style(self.style)
                             .id("card-picked"),
                     ))
                     .child(boxed(
                         96.0,
                         66.0,
-                        HudCard::new(p, LONG).hint(LONG).id("card-small"),
+                        HudCard::new(p, LONG)
+                            .hint(LONG)
+                            .style(self.style)
+                            .id("card-small"),
                     )),
             ),
             Show::Pieces => host.child(
@@ -482,8 +507,98 @@ impl Render for Host {
                             .id("bar-wide"),
                     )),
             ),
+            Show::Styles => host.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .gap(px(8.0))
+                            .child(boxed(
+                                400.0,
+                                30.0,
+                                HudPill::new(p, HINT).style(self.style).id("pill-wide"),
+                            ))
+                            .child(boxed(
+                                90.0,
+                                30.0,
+                                HudPill::new(p, HINT).style(self.style).id("pill-narrow"),
+                            ))
+                            .child(boxed(
+                                150.0,
+                                30.0,
+                                HudBar::new(p)
+                                    .style(self.style)
+                                    .child(LONG)
+                                    .child("60 fps")
+                                    .id("bar-narrow"),
+                            ))
+                            .child(boxed(
+                                400.0,
+                                30.0,
+                                HudBar::new(p)
+                                    .style(self.style)
+                                    .child("1920×1080")
+                                    .child("60 fps")
+                                    .id("bar-wide"),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .gap(px(8.0))
+                            .child(boxed(
+                                90.0,
+                                30.0,
+                                tag(p, "输出", self.style).danger().id("tag"),
+                            ))
+                            .child(boxed(
+                                90.0,
+                                30.0,
+                                tag(p, "直播中", self.style).ok().dot().id("tag-dot"),
+                            ))
+                            .child(boxed(60.0, 30.0, tag(p, LONG, self.style).id("tag-long"))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .gap(px(8.0))
+                            .child(boxed(
+                                150.0,
+                                110.0,
+                                HudCard::new(p, "摄像头")
+                                    .icon("icons/camera.svg")
+                                    .hint("正在等待画面帧…")
+                                    .style(self.style)
+                                    .id("card-plain"),
+                            ))
+                            .child(boxed(
+                                96.0,
+                                66.0,
+                                HudCard::new(p, LONG)
+                                    .hint(LONG)
+                                    .selected(true)
+                                    .style(self.style)
+                                    .id("card-picked"),
+                            )),
+                    ),
+            ),
         }
     }
+}
+
+/// 实底的小牌：压在画面上的样子（给了样式的话跟着它走）。
+fn tag(p: Palette, text: &'static str, look: HudStyle) -> StatusTag {
+    StatusTag::new(p, text).solid().hud(look)
 }
 
 struct Fixture {
@@ -493,6 +608,17 @@ struct Fixture {
 
 /// 开一扇窗口（默认 400×240），里面按 `show` 摆。
 fn open(cx: &mut TestAppContext, dark: bool, show: Show, window: Option<(f32, f32)>) -> Fixture {
+    styled(cx, dark, show, window, HudStyle::default())
+}
+
+/// 同上，压在画面上的东西用 `look` 这套样式。
+fn styled(
+    cx: &mut TestAppContext,
+    dark: bool,
+    show: Show,
+    window: Option<(f32, f32)>,
+    look: HudStyle,
+) -> Fixture {
     let host = cx.open_window(
         size(
             px(window.map_or(400.0, |s| s.0)),
@@ -502,6 +628,7 @@ fn open(cx: &mut TestAppContext, dark: bool, show: Show, window: Option<(f32, f3
             state: Rc::default(),
             dark,
             show,
+            style: look,
         },
     );
     let host_v = host.root(cx).expect("根视图");
@@ -1359,5 +1486,858 @@ fn the_two_hud_tints_are_ordered_and_readable_in_both_themes() {
             (hex(p.hud_text), 0.7)
         );
         assert_eq!((hex(p.hud_line()), p.hud_line().a), (hex(p.hud_text), 0.22));
+    }
+}
+
+// ---------------------------------------------------------------- 样式
+
+/// 五套现成的样式。
+fn styles() -> [HudStyle; 5] {
+    [
+        HudStyle::plain(),
+        HudStyle::capsule(),
+        HudStyle::broadcast(),
+        HudStyle::sci_fi(),
+        HudStyle::viewfinder(),
+    ]
+}
+
+/// 这一帧画的一块色块：位置、最后裁在哪儿（都是逻辑像素）、底色、边的颜色。
+#[derive(Debug)]
+struct Painted {
+    bounds: Bounds<Pixels>,
+    mask: Bounds<Pixels>,
+    fill: Option<Rgba>,
+    border: Rgba,
+}
+
+/// 这一帧画的全部色块。
+fn painted_boxes(window: &Window) -> Vec<Painted> {
+    let scale = window.scale_factor();
+    let back = |v: ScaledPixels| px(v.0 / scale);
+    window
+        .painted_quads()
+        .into_iter()
+        .map(|quad| {
+            let b = quad.bounds;
+            let mask = quad.content_mask.bounds;
+            Painted {
+                bounds: Bounds::from_corners(
+                    point(back(b.left()), back(b.top())),
+                    point(back(b.right()), back(b.bottom())),
+                ),
+                mask: Bounds::from_corners(
+                    point(back(mask.left()), back(mask.top())),
+                    point(back(mask.right()), back(mask.bottom())),
+                ),
+                fill: quad.background.as_solid().map(Rgba::from),
+                border: quad.border_color.into(),
+            }
+        })
+        .collect()
+}
+
+/// 两块地方是同一块。
+fn same_place(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+    close(pxs(a.left()), pxs(b.left()))
+        && close(pxs(a.top()), pxs(b.top()))
+        && close(pxs(a.right()), pxs(b.right()))
+        && close(pxs(a.bottom()), pxs(b.bottom()))
+}
+
+/// 两个颜色差不多：色块的颜色是换过一回色空间读回来的，会差一点点。
+fn near(a: Rgba, b: Rgba) -> bool {
+    [(a.r, b.r), (a.g, b.g), (a.b, b.b), (a.a, b.a)]
+        .iter()
+        .all(|(x, y)| (x - y).abs() <= 0.012)
+}
+
+/// 五套现成的样式两两不同，形状也两两不同；默认的就是 `plain`，现成的都不另给强调色；
+/// 拿一套来改只动写出来的那几项。
+#[test]
+fn the_five_ready_made_styles_are_each_their_own_look() {
+    let all = styles();
+    assert_eq!(HudStyle::default(), HudStyle::plain());
+    for (ix, look) in all.iter().enumerate() {
+        for other in &all[ix + 1..] {
+            assert_ne!(look, other);
+            assert_ne!(look.shape, other.shape, "每套一个形状");
+        }
+        assert!(look.accent.is_none(), "{look:?}：现成的用调色板的强调色");
+    }
+    assert!(HudStyle::sci_fi().glow);
+    assert_eq!(HudStyle::sci_fi().marker, HudMarker::Tick);
+    assert_eq!(HudStyle::sci_fi().line, HudLine::Accent);
+    assert_eq!(HudStyle::broadcast().marker, HudMarker::Stripe);
+    assert_eq!(HudStyle::broadcast().opacity, Some(1.0));
+    assert_eq!(HudStyle::viewfinder().opacity, Some(0.75));
+    assert!(
+        HudStyle::plain().opacity.is_none() && HudStyle::sci_fi().opacity.is_none(),
+        "别的几套照调色板给的底"
+    );
+    assert_eq!(HudStyle::viewfinder().font, HudFont::Mono);
+    assert_eq!(HudStyle::capsule().line, HudLine::None);
+    // 拿一套来改。
+    let neon = HudStyle {
+        opacity: Some(1.0),
+        accent: Some(rgb(0xe879f9)),
+        ..HudStyle::sci_fi()
+    };
+    assert_eq!(
+        (neon.shape, neon.opacity, neon.accent),
+        (HudShape::Cut, Some(1.0), Some(rgb(0xe879f9)))
+    );
+    assert!(neon.glow && neon.marker == HudMarker::Tick);
+}
+
+/// 切角的六个顶点：左上、右下各切掉一个角，另外两个角是直的；切口超不过短边的一半。
+/// 切多大、括号的臂多长按短边算，对齐到半像素。
+#[test]
+fn a_chamfered_box_cuts_two_opposite_corners() {
+    let b = Bounds::from_corners(point(px(10.0), px(20.0)), point(px(110.0), px(42.0)));
+    assert_eq!(
+        chamfer(b, 6.0),
+        [
+            point(px(16.0), px(20.0)),
+            point(px(110.0), px(20.0)),
+            point(px(110.0), px(36.0)),
+            point(px(104.0), px(42.0)),
+            point(px(10.0), px(42.0)),
+            point(px(10.0), px(26.0)),
+        ]
+    );
+    assert_eq!(
+        chamfer(b, 100.0),
+        [
+            point(px(21.0), px(20.0)),
+            point(px(110.0), px(20.0)),
+            point(px(110.0), px(31.0)),
+            point(px(99.0), px(42.0)),
+            point(px(10.0), px(42.0)),
+            point(px(10.0), px(31.0)),
+        ]
+    );
+    let p = test_palette(true);
+    assert_eq!(HudSkin::new(HudStyle::sci_fi(), p).notch(22.0), 6.0);
+    assert_eq!(HudSkin::new(HudStyle::sci_fi(), p).notch(76.0), 12.0);
+    assert_eq!(HudSkin::new(HudStyle::viewfinder(), p).notch(22.0), 5.5);
+    assert_eq!(HudSkin::new(HudStyle::viewfinder(), p).notch(108.0), 14.0);
+    assert_eq!(HudSkin::new(HudStyle::plain(), p).notch(22.0), 0.0);
+}
+
+/// 每套样式、深浅主题下：提示、横栏、小牌的高不变，字待在底色块里、上下居中；窄了截断、文字还是原文；
+/// 横栏里长的那格先截断、短的不动；占位块的大小不变、字不出块。字体、字重、记号都一样、只差形状和边线的
+/// 那几套（默认的和胶囊），同一句话一样宽。
+#[test]
+fn every_style_keeps_the_text_inside_and_the_size_steady() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    // 字体、字重、记号都一样、只差形状和边线的那几套，同一句话一样宽。
+    let mut widths: Vec<(HudFont, FontWeight, HudMarker, f32)> = Vec::new();
+    for dark in [true, false] {
+        for look in styles() {
+            let p = test_palette(dark);
+            // 发光的那一圈占的地方在底色块外头。
+            let pad = match look.glow {
+                true => GLOW_PAD,
+                false => 0.0,
+            };
+            let f = styled(&mut cx, dark, Show::Styles, Some((760.0, 200.0)), look);
+            settle(&mut cx, &f);
+            let mut wide_pill = 0.0;
+            with(&mut cx, &f, |window, _| {
+                // 提示：高不变；窄的压到外层那么宽（去掉发光留的地方），字截在里头。
+                let (wide, narrow) = (find(window, "pill-wide"), find(window, "pill-narrow"));
+                wide_pill = pxs(wide.size.width);
+                assert_eq!(wide.size.height, px(22.0));
+                assert_eq!(narrow.size.height, px(22.0));
+                assert_eq!(
+                    narrow.size.width,
+                    px(90.0 - 2.0 * pad),
+                    "放不下压到外层那么宽"
+                );
+                assert!(
+                    wide.size.width > px(100.0) && wide.size.width < px(300.0),
+                    "放得下只有内容那么大：{wide:?}"
+                );
+                let (ink, ink_wide) = (
+                    painted(window, "pill-narrow-text"),
+                    painted(window, "pill-wide-text"),
+                );
+                assert!(inside(ink, narrow) && inside(ink_wide, wide));
+                assert!(
+                    close(pxs(ink.center().y), pxs(narrow.center().y))
+                        && close(pxs(ink_wide.center().y), pxs(wide.center().y)),
+                    "上下居中"
+                );
+                assert!(
+                    close(
+                        pxs(ink.left() - narrow.left()),
+                        pxs(ink_wide.left() - wide.left())
+                    ),
+                    "宽的窄的离字的空白一样"
+                );
+                assert_eq!(
+                    text_in(window, "pill-narrow-text").as_deref(),
+                    Some(HINT),
+                    "文字还是原文，截断只在画的时候"
+                );
+                // 横栏：格从左到右，中间是间距、一道细线、间距；长的那格先截断、短的不动。
+                let (bar, roomy) = (find(window, "bar-narrow"), find(window, "bar-wide"));
+                assert_eq!(bar.size.height, px(22.0));
+                assert_eq!(bar.size.width, px(150.0 - 2.0 * pad));
+                assert!(roomy.size.width > px(100.0) && roomy.size.width < px(300.0));
+                let (first, last) = (
+                    find(window, "bar-narrow-cell-0"),
+                    find(window, "bar-narrow-cell-1"),
+                );
+                let last_roomy = find(window, "bar-wide-cell-1");
+                assert!(inside(first, bar) && inside(last, bar));
+                assert!(
+                    close(pxs(last.left() - first.right()), 8.0 + 1.0 + 8.0),
+                    "两格之间是间距、一道 1 像素的细线、间距：{first:?} {last:?}"
+                );
+                assert!(first.size.width < px(80.0), "长的那格截断了：{first:?}");
+                assert_eq!(last.size.width, last_roomy.size.width, "短的那格不动");
+                // 小牌：高不变，字居中，圆点在字前面。
+                let tag = find(window, "tag");
+                assert_eq!(tag.size.height, px(20.0));
+                let ink = painted(window, "tag-text");
+                assert!(
+                    inside(ink, tag) && close(pxs(ink.center().y), pxs(tag.center().y)),
+                    "字待在小牌里、上下居中：{ink:?} {tag:?}"
+                );
+                let (dotted, ink) = (find(window, "tag-dot"), painted(window, "tag-dot-text"));
+                let dot = find(window, "tag-dot-dot");
+                assert!(
+                    inside(dot, dotted) && dot.right() <= ink.left() && inside(ink, dotted),
+                    "圆点在字前面：{dot:?} {ink:?}"
+                );
+                // 长的小牌：压到外层那么宽，字截在里头。
+                let long = find(window, "tag-long");
+                assert_eq!(long.size.width, px(60.0 - 2.0 * pad));
+                let ink = painted(window, "tag-long-text");
+                assert!(inside(ink, long), "字待在小牌里：{ink:?} {long:?}");
+                // 占位块：大小不变，字不出块。
+                let (plain, picked) = (find(window, "card-plain"), find(window, "card-picked"));
+                assert_eq!(plain.size, size(px(150.0), px(110.0)));
+                assert_eq!(picked.size, size(px(96.0), px(66.0)));
+                for (card, id) in [(plain, "card-plain"), (picked, "card-picked")] {
+                    let (title, hint) = (
+                        painted(window, &format!("{id}-title")),
+                        painted(window, &format!("{id}-hint")),
+                    );
+                    assert!(inside(title, card) && inside(hint, card), "{id}：字不出块");
+                }
+                assert_eq!(
+                    text_in(window, "card-plain-title").as_deref(),
+                    Some("摄像头")
+                );
+                assert_eq!(
+                    window.try_find("card-picked-ring").is_some(),
+                    HudSkin::new(look, p).is_rect(),
+                    "形状要自己画的样式下那圈边是画出来的，没有这个元素"
+                );
+            });
+            widths.push((look.font, look.weight, look.marker, wide_pill));
+        }
+    }
+    for key in [
+        (HudFont::Ui, FontWeight::NORMAL, HudMarker::None),
+        (HudFont::Ui, FontWeight::MEDIUM, HudMarker::Stripe),
+        (HudFont::Ui, FontWeight::MEDIUM, HudMarker::Tick),
+        (HudFont::Mono, FontWeight::MEDIUM, HudMarker::Tick),
+    ] {
+        let alike: Vec<f32> = widths
+            .iter()
+            .filter(|(font, weight, marker, _)| (*font, *weight, *marker) == key)
+            .map(|(.., width)| *width)
+            .collect();
+        assert!(
+            !alike.is_empty() && alike.iter().all(|width| close(*width, alike[0])),
+            "{key:?}：只差形状和边线的话不变宽：{alike:?}"
+        );
+    }
+    assert_eq!(
+        widths
+            .iter()
+            .filter(|(font, weight, marker, _)| (*font, *weight, *marker)
+                == (HudFont::Ui, FontWeight::NORMAL, HudMarker::None))
+            .count(),
+        4,
+        "默认的和胶囊只差形状和边线，深浅各两套"
+    );
+}
+
+/// 每套样式、深浅主题下画出来的底色、边线、记号：底按样式铺（调色板的、不透明的、更淡的一层），圆角矩形上
+/// 边按样式描或者不描；括号是四个角上八条强调色的短线；短线在字前面，竖线贴着左边；小牌的底是状态色；
+/// 切角的底和边是自己画的，不走色块。
+#[test]
+fn each_style_paints_its_own_fill_line_and_marker() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    for dark in [true, false] {
+        for look in styles() {
+            let p = test_palette(dark);
+            let skin = HudSkin::new(look, p);
+            let f = styled(&mut cx, dark, Show::Styles, Some((760.0, 200.0)), look);
+            settle(&mut cx, &f);
+            with(&mut cx, &f, |window, _| {
+                let quads = painted_boxes(window);
+                let on = |b: Bounds<Pixels>| -> Vec<&Painted> {
+                    quads.iter().filter(|q| same_place(q.bounds, b)).collect()
+                };
+                // 提示的底和边。
+                let pill = find(window, "pill-wide");
+                let on_pill = on(pill);
+                if matches!(look.shape, HudShape::Cut) {
+                    assert!(on_pill.is_empty(), "切角的底、边是自己画的，不走色块");
+                } else {
+                    assert!(
+                        on_pill
+                            .iter()
+                            .any(|q| q.fill.is_some_and(|fill| near(fill, skin.fill))),
+                        "底色按样式铺：{look:?}"
+                    );
+                    if skin.is_rect() {
+                        // 圆角矩形上的边是四条（上下左右）；不描边就一条也没有。
+                        let edges: Vec<&Painted> = on_pill
+                            .iter()
+                            .filter(|q| q.border.a > 0.012)
+                            .copied()
+                            .collect();
+                        assert_eq!(
+                            edges.len(),
+                            match skin.line.a > 0.0 {
+                                true => 4,
+                                false => 0,
+                            },
+                            "边按样式描或者不描：{look:?}"
+                        );
+                        assert!(
+                            edges.iter().all(|q| near(q.border, skin.line)),
+                            "边线的颜色：{look:?}"
+                        );
+                    }
+                }
+                // 横栏、占位块铺的是同一种底。
+                for id in ["bar-wide", "card-plain"] {
+                    let on_it = on(find(window, id));
+                    if matches!(look.shape, HudShape::Cut) {
+                        assert!(on_it.is_empty(), "{id}：切角的底是自己画的");
+                    } else {
+                        assert!(
+                            on_it
+                                .iter()
+                                .any(|q| q.fill.is_some_and(|fill| near(fill, skin.fill))),
+                            "{id}：铺着底"
+                        );
+                    }
+                }
+                // 小牌的底是状态色（危险色的实色），不跟着样式的底走。
+                let on_tag = on(find(window, "tag"));
+                if matches!(look.shape, HudShape::Cut) {
+                    assert!(on_tag.is_empty(), "小牌：切角的底是自己画的");
+                } else {
+                    let danger = Rgba { a: 1.0, ..p.danger };
+                    assert!(
+                        on_tag
+                            .iter()
+                            .any(|q| q.fill.is_some_and(|fill| near(fill, danger))),
+                        "小牌的底是状态色"
+                    );
+                }
+                // 强调色画出来的东西。
+                let accented: Vec<Bounds<Pixels>> = quads
+                    .iter()
+                    .filter(|q| q.fill.is_some_and(|c| near(c, skin.accent)))
+                    .map(|q| q.bounds)
+                    .collect();
+                let ink = painted(window, "pill-wide-text");
+                match look.marker {
+                    HudMarker::None => {
+                        for piece in ["pill-wide", "bar-wide", "tag", "tag-dot", "tag-long"] {
+                            let box_ = find(window, piece);
+                            assert!(
+                                !accented.iter().any(|b| inside(*b, box_)),
+                                "{piece}：没有记号"
+                            );
+                        }
+                    }
+                    HudMarker::Tick => {
+                        let ticks: Vec<Bounds<Pixels>> = accented
+                            .iter()
+                            .copied()
+                            .filter(|b| inside(*b, pill) && b.size == size(px(2.0), px(10.0)))
+                            .collect();
+                        assert_eq!(ticks.len(), 1, "一枚提示一截短线");
+                        let tick = ticks[0];
+                        assert_eq!(tick.size, size(px(2.0), px(10.0)));
+                        assert!(
+                            tick.right() <= ink.left()
+                                && close(pxs(tick.center().y), pxs(pill.center().y)),
+                            "短线在字前面、上下居中：{tick:?} {ink:?} {pill:?}"
+                        );
+                    }
+                    HudMarker::Stripe => {
+                        for marked in ["pill-wide", "bar-wide", "card-plain"] {
+                            let box_ = find(window, marked);
+                            let stripes: Vec<Bounds<Pixels>> = accented
+                                .iter()
+                                .copied()
+                                .filter(|b| inside(*b, box_))
+                                .collect();
+                            assert_eq!(stripes.len(), 1, "{marked}：贴着左边一整条竖线");
+                            let stripe = stripes[0];
+                            assert!(
+                                close(pxs(stripe.size.width), 3.0)
+                                    && close(pxs(stripe.size.height), pxs(box_.size.height) - 2.0)
+                                    && close(pxs(stripe.left() - box_.left()), 1.0)
+                                    && close(pxs(stripe.top() - box_.top()), 1.0),
+                                "{marked}：竖线 3 像素宽、整条高、在边里头贴着左边：{stripe:?} {box_:?}"
+                            );
+                        }
+                    }
+                }
+                // 括号的形状：四个角上各一横一竖，强调色，臂 5.5 长、1 粗。
+                if matches!(look.shape, HudShape::Bracket) {
+                    let notch = skin.notch(22.0);
+                    let arms: Vec<Bounds<Pixels>> = accented
+                        .iter()
+                        .copied()
+                        .filter(|b| inside(*b, pill))
+                        .filter(|b| close(pxs(b.size.width), 1.0) || close(pxs(b.size.height), 1.0))
+                        .collect();
+                    assert_eq!(arms.len(), 8, "四个角各两条");
+                    for arm in &arms {
+                        let (w, h) = (pxs(arm.size.width), pxs(arm.size.height));
+                        assert!(
+                            (close(w, 1.0) && close(h, notch))
+                                || (close(w, notch) && close(h, 1.0)),
+                            "臂 {notch} 长、1 粗：{arm:?}"
+                        );
+                    }
+                    for corner in [
+                        (pill.left(), pill.top()),
+                        (pill.right(), pill.top()),
+                        (pill.left(), pill.bottom()),
+                        (pill.right(), pill.bottom()),
+                    ] {
+                        let (x, y) = corner;
+                        assert!(
+                            arms.iter()
+                                .filter(|arm| {
+                                    (close(pxs(arm.left() - x), 0.0)
+                                        || close(pxs(arm.right() - x), 0.0))
+                                        && (close(pxs(arm.top() - y), 0.0)
+                                            || close(pxs(arm.bottom() - y), 0.0))
+                                })
+                                .count()
+                                == 2,
+                            "角上两条：{corner:?}"
+                        );
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// 发光的那一圈占的地方在底色块外头：开了发光，提示、横栏、小牌往里挪 4 像素，自己的大小不变。
+#[test]
+fn a_glowing_piece_reserves_room_around_itself() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    for dark in [true, false] {
+        let glowing = HudStyle::sci_fi();
+        let flat = HudStyle {
+            glow: false,
+            ..HudStyle::sci_fi()
+        };
+        let mut seen = Vec::new();
+        for look in [flat, glowing] {
+            let f = styled(&mut cx, dark, Show::Styles, Some((760.0, 200.0)), look);
+            settle(&mut cx, &f);
+            let places = with(&mut cx, &f, |window, _| {
+                ["pill-wide", "bar-wide", "tag"].map(|id| find(window, id))
+            });
+            seen.push(places);
+        }
+        let (flat, glowing) = (&seen[0], &seen[1]);
+        for (name, flat, glowing) in [
+            ("提示", flat[0], glowing[0]),
+            ("横栏", flat[1], glowing[1]),
+            ("小牌", flat[2], glowing[2]),
+        ] {
+            assert!(
+                close(pxs(glowing.left() - flat.left()), GLOW_PAD)
+                    && close(pxs(glowing.top() - flat.top()), GLOW_PAD)
+                    && glowing.size == flat.size,
+                "{name}：发光的四周各多留 {GLOW_PAD}，大小不变：{flat:?} {glowing:?}"
+            );
+        }
+    }
+}
+
+/// 底色的透明度照 `opacity` 来：只动透明度、不动颜色；超出的截到 0、1，不是一个数的当作没给。
+#[test]
+fn the_fill_follows_the_opacity_option() {
+    let p = test_palette(true);
+    let fill = |opacity: Option<f32>| {
+        HudSkin::new(
+            HudStyle {
+                opacity,
+                ..HudStyle::plain()
+            },
+            p,
+        )
+        .fill
+    };
+    assert_eq!(fill(None), p.hud_bg, "不给就照调色板");
+    for opacity in [0.0, 0.25, 0.4, 0.75, 1.0] {
+        let got = fill(Some(opacity));
+        assert!(
+            (got.a - opacity).abs() < 1e-6 && hex(got) == hex(p.hud_bg),
+            "{opacity}：只动透明度，得到 {got:?}"
+        );
+    }
+    assert_eq!(fill(Some(1.7)).a, 1.0);
+    assert_eq!(fill(Some(-3.0)).a, 0.0);
+    assert_eq!(fill(Some(f32::NAN)), p.hud_bg, "不是一个数：当作没给");
+    assert_eq!(fill(Some(f32::INFINITY)), p.hud_bg, "无穷：也当作没给");
+}
+
+/// 两个颜色的色相一样（不管透明度）。
+fn same_hue(a: Rgba, b: Rgba) -> bool {
+    (a.r - b.r).abs() <= 0.012 && (a.g - b.g).abs() <= 0.012 && (a.b - b.b).abs() <= 0.012
+}
+
+/// 全透明的底：圆角矩形上只有边线，括号的形状上只有括号，字照画。压在画面上就只有线和字。
+#[test]
+fn a_transparent_fill_paints_nothing_but_lines_and_text() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    for look in [
+        HudStyle {
+            opacity: Some(0.0),
+            ..HudStyle::plain()
+        },
+        HudStyle {
+            opacity: Some(0.0),
+            ..HudStyle::viewfinder()
+        },
+    ] {
+        let f = styled(&mut cx, true, Show::Styles, Some((760.0, 200.0)), look);
+        settle(&mut cx, &f);
+        with(&mut cx, &f, |window, _| {
+            let quads = painted_boxes(window);
+            let pill = find(window, "pill-wide");
+            let painted_fill = quads
+                .iter()
+                .filter(|q| same_place(q.bounds, pill))
+                .filter_map(|q| q.fill)
+                .any(|c| c.a > 0.012);
+            assert!(!painted_fill, "{look:?}：底色块这块地方没有铺任何东西");
+            let ink = painted(window, "pill-wide-text");
+            assert!(inside(ink, pill), "字照画、待在底色块里：{ink:?} {pill:?}");
+        });
+    }
+}
+
+/// 发光只画在底色块外头：贴着往外一圈一圈，越往外越淡，底色块里头一点不被染色（底色调透明了也不怕）。
+/// 要自己画的形状连着发光的时候，底、括号对着底色块本身画，不因为给发光留了地方而缩一圈。
+#[test]
+fn the_glow_stays_outside_the_piece_and_the_shape_matches_it() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let p = test_palette(true);
+    // 圆角矩形、全透明的底：画出来的全是色块，每一圈都量得到。
+    let look = HudStyle {
+        shape: HudShape::Square,
+        opacity: Some(0.0),
+        ..HudStyle::sci_fi()
+    };
+    let skin = HudSkin::new(look, p);
+    let f = styled(&mut cx, true, Show::Styles, Some((760.0, 200.0)), look);
+    settle(&mut cx, &f);
+    with(&mut cx, &f, |window, _| {
+        let quads = painted_boxes(window);
+        let pill = find(window, "pill-wide");
+        // 底色块里头只有字前面那截短线。
+        // （底色块自己那圈边不算。）
+        let within: Vec<&Painted> = quads
+            .iter()
+            .filter(|q| q.fill.is_some_and(|c| c.a > 0.012))
+            .filter(|q| inside(q.bounds, pill) && !same_place(q.bounds, pill))
+            .collect();
+        assert_eq!(
+            within.len(),
+            1,
+            "里头除了短线什么都没铺：{:?}",
+            within[0].bounds
+        );
+        assert_eq!(within[0].bounds.size, size(px(2.0), px(10.0)));
+        // 外头五圈：从贴着底色块起，每圈 0.8 像素宽，一个比一个淡。
+        // 一圈是一条边的色块，gpui 把它拆成上下左右四块记着。从贴着底色块数起四圈，一圈一个颜色。
+        let mut rings: Vec<(f32, Bounds<Pixels>)> = Vec::new();
+        for ix in 0..4 {
+            let ring = pill.dilate(px(1.0 + ix as f32));
+            let alphas: Vec<f32> = quads
+                .iter()
+                .filter(|q| same_place(q.bounds, ring))
+                .filter(|q| q.border.a > 0.0 && same_hue(q.border, skin.accent))
+                .map(|q| q.border.a)
+                .collect();
+            assert!(
+                !alphas.is_empty() && alphas.iter().all(|alpha| close(*alpha, alphas[0])),
+                "一圈一个颜色：{ring:?} {alphas:?}"
+            );
+            rings.push((alphas[0], ring));
+        }
+        // 越往外越淡：最浓的那圈贴着底色块，最淡的几乎看不见。
+        rings.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let alphas: Vec<f32> = rings.iter().map(|(alpha, _)| *alpha).collect();
+        assert!(
+            alphas.iter().zip(alphas[1..].iter()).all(|(a, b)| a > b)
+                && alphas[0] < 0.6
+                && alphas[3] < 0.06,
+            "一个比一个淡：{alphas:?}"
+        );
+        for (rank, (_, ring)) in rings.iter().enumerate() {
+            assert!(
+                close(pxs(pill.left() - ring.left()), 1.0 + rank as f32),
+                "第 {rank} 浓的圈离底色块多远：{ring:?} {pill:?}"
+            );
+        }
+    });
+
+    // 括号连着发光：给发光留的地方在紧贴底色块的那一层里，底和括号要对着底色块本身。
+    let look = HudStyle {
+        glow: true,
+        ..HudStyle::viewfinder()
+    };
+    let skin = HudSkin::new(look, p);
+    let f = styled(&mut cx, true, Show::Styles, Some((760.0, 200.0)), look);
+    settle(&mut cx, &f);
+    with(&mut cx, &f, |window, _| {
+        let quads = painted_boxes(window);
+        let pill = find(window, "pill-wide");
+        let on_pill: Vec<&Painted> = quads
+            .iter()
+            .filter(|q| same_place(q.bounds, pill))
+            .collect();
+        assert!(
+            on_pill
+                .iter()
+                .any(|q| q.fill.is_some_and(|c| near(c, skin.fill))),
+            "底盖满底色块：{on_pill:?}"
+        );
+        let arms: Vec<Bounds<Pixels>> = quads
+            .iter()
+            .filter(|q| q.fill.is_some_and(|c| near(c, skin.accent)))
+            .map(|q| q.bounds)
+            .filter(|b| inside(*b, pill))
+            .filter(|b| close(pxs(b.size.width), 1.0) || close(pxs(b.size.height), 1.0))
+            .collect();
+        assert_eq!(arms.len(), 8, "四个角各一横一竖");
+        for arm in &arms {
+            assert!(
+                inside(*arm, pill)
+                    && (close(pxs(arm.left() - pill.left()), 0.0)
+                        || close(pxs(arm.right() - pill.right()), 0.0))
+                    && (close(pxs(arm.top() - pill.top()), 0.0)
+                        || close(pxs(arm.bottom() - pill.bottom()), 0.0)),
+                "括号贴着底色块的角：{arm:?} {pill:?}"
+            );
+        }
+    });
+}
+
+/// 字压在每套样式的底上都够 4.5：对着舞台的底色算，也对着纯白的画面算（更淡的那层底就是为亮画面留的），
+/// 次要文字那一档也够；强调色的边线对底色看得清。深浅主题都这样。
+#[test]
+fn text_stays_readable_on_every_fill_in_both_themes() {
+    for dark in [true, false] {
+        let p = test_palette(dark);
+        let which = match dark {
+            true => "深色",
+            false => "浅色",
+        };
+        for look in styles() {
+            let skin = HudSkin::new(look, p);
+            for (under, name) in [(p.stage_bg, "舞台上"), (rgb(0xffffff), "纯白的画面上")]
+            {
+                let bg = Palette::over(skin.fill, under);
+                let on = |ink| Palette::contrast(Palette::over(ink, bg), bg);
+                let (text, muted) = (on(p.hud_text), on(p.hud_muted()));
+                assert!(
+                    text >= 4.5 && muted >= 4.5,
+                    "{which} {look:?} {name}：字 {text:.2}、次要文字 {muted:.2}"
+                );
+            }
+            if look.line == HudLine::Accent {
+                let on = |under| Palette::contrast(skin.line, Palette::over(skin.fill, under));
+                assert!(
+                    on(p.stage_bg) >= 3.0 && on(rgb(0xffffff)) >= 3.0,
+                    "{which} {look:?}：强调色的边线对底色看得清"
+                );
+            }
+        }
+    }
+}
+
+/// 舞台跟着样式换画框：切角的画框没有那圈占地方的边，画面铺满整个画框，HUD 离边 16 像素、不让切掉的角压着；
+/// 括号的画框四个角上各有一横一竖的强调色短线；边线是强调色的画框，那一圈细线换成强调色、画面的大小不变。
+#[test]
+fn a_styled_stage_follows_the_shape_and_keeps_hud_off_the_cut_corners() {
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    for dark in [true, false] {
+        let p = test_palette(dark);
+        // 切角的画框。
+        let f = styled(
+            &mut cx,
+            dark,
+            stage(None, true, None, false, Hud::All, None),
+            None,
+            HudStyle::sci_fi(),
+        );
+        settle(&mut cx, &f);
+        let sizes = f.host.read_with(&cx, |host, _| host.sizes());
+        let last = sizes.last().copied().unwrap();
+        assert!(
+            close(last.0, 368.0) && close(last.1, 208.0),
+            "切角的画框不留边的位置，画面铺满：{last:?}"
+        );
+        with(&mut cx, &f, |window, _| {
+            let frame = find(window, "stage");
+            let far = |id: &'static str, gap: f32| {
+                assert!(
+                    gap >= FRAME_CUT - 0.5,
+                    "{id}：离画框的边该有 {FRAME_CUT}，只有 {gap}"
+                );
+            };
+            for id in ["hud-tl", "hud-tc", "hud-tr"] {
+                let b = find(window, id);
+                far(id, pxs(b.top() - frame.top()));
+                assert!(inside(b, frame), "{id}：还在画框里");
+            }
+            for id in ["hud-bl", "hud-bl2", "hud-bc", "hud-br"] {
+                let b = find(window, id);
+                far(id, pxs(frame.bottom() - b.bottom()));
+                assert!(inside(b, frame), "{id}：还在画框里");
+            }
+            for id in ["hud-tl", "hud-bl", "hud-bl2"] {
+                far(id, pxs(find(window, id).left() - frame.left()));
+            }
+            for id in ["hud-tr", "hud-br"] {
+                far(id, pxs(frame.right() - find(window, id).right()));
+            }
+        });
+        // 括号的画框。
+        let f = styled(
+            &mut cx,
+            dark,
+            stage(None, true, None, false, Hud::None, None),
+            None,
+            HudStyle::viewfinder(),
+        );
+        settle(&mut cx, &f);
+        with(&mut cx, &f, |window, _| {
+            let frame = find(window, "stage");
+            let arms: Vec<Bounds<Pixels>> = painted_boxes(window)
+                .into_iter()
+                .filter(|q| q.fill.is_some_and(|c| near(c, p.accent_bg)))
+                .map(|q| q.bounds)
+                .collect();
+            assert_eq!(arms.len(), 8, "四个角各一横一竖");
+            for arm in &arms {
+                let (w, h) = (pxs(arm.size.width), pxs(arm.size.height));
+                assert!(
+                    inside(*arm, frame)
+                        && ((close(w, 1.0) && close(h, 18.0)) || (close(w, 18.0) && close(h, 1.0))),
+                    "臂 18 长、1 粗，在画框里：{arm:?}"
+                );
+            }
+            for (x, y) in [
+                (frame.left(), frame.top()),
+                (frame.right(), frame.top()),
+                (frame.left(), frame.bottom()),
+                (frame.right(), frame.bottom()),
+            ] {
+                let at_corner = arms
+                    .iter()
+                    .filter(|arm| {
+                        (close(pxs(arm.left() - x), 1.0) || close(pxs(arm.right() - x), -1.0))
+                            && (close(pxs(arm.top() - y), 1.0)
+                                || close(pxs(arm.bottom() - y), -1.0))
+                    })
+                    .count();
+                assert_eq!(
+                    at_corner, 2,
+                    "角上两条，离边 1 像素（边线里头）：{x:?} {y:?}"
+                );
+            }
+        });
+        // 边线是强调色的画框。
+        let accent_line = HudStyle {
+            shape: HudShape::Square,
+            line: HudLine::Accent,
+            ..HudStyle::default()
+        };
+        let f = styled(
+            &mut cx,
+            dark,
+            stage(None, true, None, false, Hud::None, None),
+            None,
+            accent_line,
+        );
+        settle(&mut cx, &f);
+        let sizes = f.host.read_with(&cx, |host, _| host.sizes());
+        let last = sizes.last().copied().unwrap();
+        assert!(
+            close(last.0, 366.0) && close(last.1, 206.0),
+            "圆角矩形那一类的画框边照旧占 1 像素：{last:?}"
+        );
+        with(&mut cx, &f, |window, _| {
+            let frame = find(window, "stage");
+            let lines: Vec<Painted> = painted_boxes(window)
+                .into_iter()
+                .filter(|q| q.fill.is_some_and(|c| near(c, p.accent_bg)))
+                .collect();
+            // 画的边是四块，各裁在一条 1 像素宽的边上：上下两条横的、左右两条竖的。
+            let across = pxs(frame.size.width);
+            let down = pxs(frame.size.height);
+            let masks: Vec<Bounds<Pixels>> = lines.iter().map(|line| line.mask).collect();
+            assert!(
+                masks
+                    .iter()
+                    .all(|mask| same_place(*mask, frame) || inside(*mask, frame)),
+                "都裁在画框的边上：{masks:?}"
+            );
+            assert!(
+                masks
+                    .iter()
+                    .filter(|mask| {
+                        close(pxs(mask.size.height), 1.0) && close(pxs(mask.size.width), across)
+                    })
+                    .count()
+                    == 2,
+                "上下两条横的：{masks:?}"
+            );
+            assert!(
+                masks
+                    .iter()
+                    .filter(|mask| {
+                        close(pxs(mask.size.width), 1.0)
+                            && close(pxs(mask.size.height), down - 2.0)
+                            && (close(pxs(mask.left() - frame.left()), 0.0)
+                                || close(pxs(mask.right() - frame.right()), 0.0))
+                    })
+                    .count()
+                    == 2,
+                "左右两条竖的：{masks:?}"
+            );
+        });
     }
 }
