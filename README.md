@@ -19,7 +19,7 @@ Run `cargo run --example gallery` to see every component in one window (add a pa
 
 ```toml
 [dependencies]
-anycms-gpui = "0.2"
+anycms-gpui = "0.3"
 ```
 
 The full documentation below is in Chinese.
