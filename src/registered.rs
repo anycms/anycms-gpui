@@ -22,14 +22,14 @@ use crate::{
 };
 
 /// 这一帧登记过的文字里有没有这句。
-fn says(window: &Window, text: &str) -> bool {
+pub(crate) fn says(window: &Window, text: &str) -> bool {
     gpui_kit::base::test_support::texts(window)
         .into_iter()
         .any(|said| said.text() == text)
 }
 
 /// 测试窗口的根：只放一样东西。窗口每画一帧都重新调一次 `build`。
-struct Shown(Rc<dyn Fn() -> AnyElement>);
+pub(crate) struct Shown(pub(crate) Rc<dyn Fn() -> AnyElement>);
 
 impl Render for Shown {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

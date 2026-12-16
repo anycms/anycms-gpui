@@ -2,11 +2,12 @@
 
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, Styled as _, TestSupportExt as _, Window, div, px, svg,
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+    px, svg,
 };
 
-use crate::fields::part;
+use crate::fields::{here, part};
 use crate::palette::Palette;
 
 use super::skin::{HudSkin, lettered};
@@ -24,6 +25,7 @@ const BORDER: f32 = 1.0;
 
 /// 压在画面上的一枚提示（「按 Esc 或 F 退出全屏」）：深色的底 `hud_bg`、一圈细边、`hud_text` 的字。
 /// 自己不带状态；要在无头测试里找它就给一个 [`HudPill::id`]。文字长了省略号截断，待在底色块的正中。
+/// 字是个 `Label` 节点，读屏软件念得到；没给 `id` 的话节点的 id 取自调用处。
 /// 样式跟着 [`HudStyle`] 走（[`HudPill::style`]），不给就是上面这个样子。
 ///
 /// ```no_run
@@ -36,6 +38,8 @@ const BORDER: f32 = 1.0;
 #[derive(IntoElement)]
 pub struct HudPill {
     id: Option<ElementId>,
+    /// 没给 `id` 时文字的节点 id 从它派生：取自调用处。
+    caller: ElementId,
     palette: Palette,
     icon: Option<SharedString>,
     text: SharedString,
@@ -44,9 +48,11 @@ pub struct HudPill {
 
 impl HudPill {
     /// 一枚提示。界面文字由应用给。
+    #[track_caller]
     pub fn new(palette: Palette, text: impl Into<SharedString>) -> Self {
         Self {
             id: None,
+            caller: here(),
             palette,
             icon: None,
             text: text.into(),
@@ -81,9 +87,12 @@ impl RenderOnce for HudPill {
             icon,
             text,
             style,
+            caller,
         } = self;
         let skin = HudSkin::new(style, p);
         let lettering = skin.lettering(cx);
+        // 字的节点总要有 id：给了就从它派生，没给就从调用处。
+        let text_id = id.clone().unwrap_or(caller);
         let named = |suffix: &str| id.as_ref().map(|id| part(id, suffix));
         let icon = icon.map(|path| {
             let icon = svg()
@@ -98,13 +107,14 @@ impl RenderOnce for HudPill {
         });
         let label = {
             let label = div()
+                .id(part(&text_id, "-text"))
+                .test_support()
                 .min_w_0()
                 .truncate()
+                .role(Role::Label)
+                .aria_value(text.clone())
                 .child(text.clone().test_text(text));
-            match named("-text") {
-                Some(id) => label.id(id).test_support().into_any_element(),
-                None => label.into_any_element(),
-            }
+            label.into_any_element()
         };
         // 字离两头的空白：圆角矩形上那一圈边占了 1 像素，自己画的形状没有边，留得一样宽。
         let inset = PAD_X

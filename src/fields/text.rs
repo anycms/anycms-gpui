@@ -13,7 +13,7 @@ use gpui_kit::{
     RenderOnce, SharedString, Styled, Subscription, Window, div, px,
 };
 
-use super::{field_row, invalid_focus, invalid_ring, kit_radius, part};
+use super::{field_row_in, invalid_focus, invalid_ring, kit_radius, part};
 use crate::palette::Palette;
 
 pub type ChangeHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
@@ -178,8 +178,9 @@ impl RenderOnce for TextField {
         if self.bare {
             return field.into_any_element();
         }
-        field_row(
+        field_row_in(
             self.palette,
+            ElementId::Name(part(&self.id, "-label")),
             self.label.clone(),
             field.max_w(px(360.0)).into_any_element(),
         )

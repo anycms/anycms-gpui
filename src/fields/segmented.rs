@@ -167,15 +167,16 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for Segmented<V> {
         for (ix, (value, label)) in options.into_iter().enumerate() {
             let is_selected = Some(ix) == selected_ix;
             let is_pending = focus_visible && ix == pending_ix;
+            let segment_id = ElementId::Name(
+                if prefix.is_empty() {
+                    format!("segment-{ix}")
+                } else {
+                    format!("{prefix}-segment-{ix}")
+                }
+                .into(),
+            );
             let mut segment = div()
-                .id(ElementId::Name(
-                    if prefix.is_empty() {
-                        format!("segment-{ix}")
-                    } else {
-                        format!("{prefix}-segment-{ix}")
-                    }
-                    .into(),
-                ))
+                .id(segment_id.clone())
                 .test_support()
                 .relative()
                 .px(px(12.0))
@@ -203,7 +204,15 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for Segmented<V> {
                 })
                 .aria_label(label.clone())
                 .hover(move |s| s.bg(p.button_hover_bg))
-                .child(label.clone().test_text(label));
+                // 段是单选项，名字已经有了；字自己再挂一个 `Label` 节点，规矩统一。
+                .child(
+                    div()
+                        .id(ElementId::Name(part(&segment_id, "-label")))
+                        .test_support()
+                        .role(Role::Label)
+                        .aria_value(label.clone())
+                        .child(label.clone().test_text(label)),
+                );
             if is_pending {
                 // 待选框画在段里面的一圈：不占布局，字不挪。
                 segment = segment.child(

@@ -5,10 +5,11 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, SharedString, Styled as _, TestSupportExt as _, Window, div, px,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, div, px,
 };
 
-use crate::fields::part;
+use crate::fields::{here, part};
 use crate::palette::Palette;
 
 use super::edge::SharedRow;
@@ -30,6 +31,7 @@ const BORDER: f32 = 1.0;
 /// 压在画面上的一条横栏，放几个数字：「1920×1080」「60 fps」。深色的底 `hud_bg`、一圈细边、`hud_text` 的字，
 /// 格和格之间一道细线；数字用等宽字体，跳动时不左右晃。自己不带状态；要在无头测试里找它就给一个
 /// [`HudBar::id`]。放不下时本来长的那格先省略号截断，短的不动；什么都不出横栏。
+/// 每一格的字都是 `Label` 节点，读屏软件念得到；没给 `id` 的话格子的 id 取自调用处加 `-cell-序号`。
 /// 样式跟着 [`HudStyle`] 走（[`HudBar::style`]）：形状、边线、底色、发光、记号、字重；字体永远是等宽的。
 ///
 /// ```no_run
@@ -42,6 +44,8 @@ const BORDER: f32 = 1.0;
 #[derive(IntoElement)]
 pub struct HudBar {
     id: Option<ElementId>,
+    /// 没给 `id` 时各格的节点 id 从它派生：取自调用处。
+    caller: ElementId,
     palette: Palette,
     cells: Vec<SharedString>,
     font: Option<SharedString>,
@@ -50,9 +54,11 @@ pub struct HudBar {
 
 impl HudBar {
     /// 一条空的横栏。
+    #[track_caller]
     pub fn new(palette: Palette) -> Self {
         Self {
             id: None,
+            caller: here(),
             palette,
             cells: Vec::new(),
             font: None,
@@ -93,9 +99,12 @@ impl RenderOnce for HudBar {
             cells,
             font,
             style,
+            caller,
         } = self;
         let skin = HudSkin::new(style, p);
         let mono = font.unwrap_or_else(|| cx.theme().mono_font_family.clone());
+        // 格子的节点总要有 id：给了 `id` 就从它派生，没给就从调用处。
+        let text_id = id.clone().unwrap_or(caller);
         // 几格和中间的细线排成一排：细线只有 1 像素，永远是「短的」，放不下时让的都是长的格子。
         // 样式的记号是短线的话排在最前头，同样是短的。
         let mut items: Vec<AnyElement> = Vec::new();
@@ -112,16 +121,14 @@ impl RenderOnce for HudBar {
                 );
             }
             let cell = div()
+                .id(part(&text_id, &format!("-cell-{ix}")))
+                .test_support()
                 .min_w_0()
                 .truncate()
+                .role(Role::Label)
+                .aria_value(text.clone())
                 .child(text.clone().test_text(text));
-            items.push(match id.as_ref() {
-                Some(id) => cell
-                    .id(part(id, &format!("-cell-{ix}")))
-                    .test_support()
-                    .into_any_element(),
-                None => cell.into_any_element(),
-            });
+            items.push(cell.into_any_element());
         }
         // 字离两头的空白：圆角矩形上那一圈边占了 1 像素，自己画的形状没有边，留得一样宽。
         let inset = PAD_X

@@ -102,6 +102,8 @@ pub mod table;
 pub mod tabset;
 
 #[cfg(test)]
+mod a11y;
+#[cfg(test)]
 mod registered;
 
 pub use console::{LogConsole, LogLevel, LogLine};

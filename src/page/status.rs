@@ -24,10 +24,11 @@
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Rgba,
-    SharedString, Styled as _, TestSupportExt as _, Window, div, px,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    div, px,
 };
 
-use crate::fields::part;
+use crate::fields::{here, part};
 use crate::palette::Palette;
 use crate::stage::{HudShape, HudSkin, HudStyle, Lettering, lettered};
 
@@ -81,9 +82,12 @@ impl Severity {
 }
 
 /// 一枚状态标签。自己不带状态，不用 `id`；要在无头测试里找它就给一个（[`StatusTag::id`]）。
+/// 字是个 `Label` 节点，读屏软件念得到；没给 `id` 的话节点的 id 取自调用处，循环里画好几个的要给。
 #[derive(IntoElement)]
 pub struct StatusTag {
     id: Option<ElementId>,
+    /// 没给 `id` 时文字的节点 id 从它派生：取自调用处。
+    caller: ElementId,
     palette: Palette,
     text: SharedString,
     severity: Severity,
@@ -98,9 +102,11 @@ pub struct StatusTag {
 
 impl StatusTag {
     /// 一枚中性的标签；颜色用 [`StatusTag::severity`]、[`StatusTag::ok`] 这些换。
+    #[track_caller]
     pub fn new(palette: Palette, text: impl Into<SharedString>) -> Self {
         Self {
             id: None,
+            caller: here(),
             palette,
             text: text.into(),
             severity: Severity::Neutral,
@@ -112,7 +118,7 @@ impl StatusTag {
     }
 
     /// 给它一个 `id`，同一个窗口里别重名：标签本身、圆点（加 `-dot`）和文字（加 `-text`）
-    /// 就能在无头测试里按 id 找到。
+    /// 就能在无头测试里按 id 找到。循环里在同一个父节点下画好几个的也要给，不然字的重名。
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
         self
@@ -221,15 +227,16 @@ impl RenderOnce for StatusTag {
             }
         };
         let label = {
-            // 文字记一笔，无头测试里按 id 能读到。
-            let label: gpui_kit::Div = div()
+            // 文字记一笔，无头测试里按 id 能读到；是个 `Label` 节点，读屏软件念得到。
+            let label = div()
+                .id(part(id.as_ref().unwrap_or(&self.caller), "-text"))
+                .test_support()
                 .min_w_0()
                 .truncate()
+                .role(Role::Label)
+                .aria_value(self.text.clone())
                 .child(self.text.clone().test_text(self.text.clone()));
-            match named("-text") {
-                Some(id) => label.id(id).test_support().into_any_element(),
-                None => label.into_any_element(),
-            }
+            label.into_any_element()
         };
         // 底色块：放得下就只有文字那么大；放不下先收缩，文字省略号截断，不把旁边的东西挤走。
         // 给了 HUD 的样式：圆角跟着形状走（胶囊还是两头全圆），形状要自己画的样式下底和括号由外层那一层画。

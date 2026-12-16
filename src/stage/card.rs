@@ -4,10 +4,11 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Rgba,
-    SharedString, Styled as _, TestSupportExt as _, Window, div, px, svg,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    div, px, svg,
 };
 
-use crate::fields::part;
+use crate::fields::{here, part};
 use crate::palette::Palette;
 
 use super::skin::{HudSkin, lettered};
@@ -25,6 +26,7 @@ const RING: f32 = 2.0;
 /// 画面还没出来时的占位块：一个图标、一句话、一行提示，摆在画面的位置上。深色的底 `hud_bg`；没选中时
 /// 一圈细边，选中了描一圈强调色的边（[`HudCard::selected`]）。多大由外层定，占满外层给的地方。
 /// 自己不带状态；要在无头测试里找它就给一个 [`HudCard::id`]。两行字长了都省略号截断，不出块。
+/// 两行字都是 `Label` 节点，读屏软件念得到；没给 `id` 的话节点的 id 取自调用处。
 /// 样式跟着 [`HudStyle`] 走（[`HudCard::style`]）：形状、边线、底色、记号里的竖线、字体；
 /// 占位块一排排贴着摆，不发光。
 ///
@@ -38,6 +40,8 @@ const RING: f32 = 2.0;
 #[derive(IntoElement)]
 pub struct HudCard {
     id: Option<ElementId>,
+    /// 没给 `id` 时两行字的节点 id 从它派生：取自调用处。
+    caller: ElementId,
     palette: Palette,
     icon: Option<SharedString>,
     title: SharedString,
@@ -48,9 +52,11 @@ pub struct HudCard {
 
 impl HudCard {
     /// 一块占位：一句话。自己不带状态，不用 `id`。
+    #[track_caller]
     pub fn new(palette: Palette, title: impl Into<SharedString>) -> Self {
         Self {
             id: None,
+            caller: here(),
             palette,
             icon: None,
             title: title.into(),
@@ -120,12 +126,15 @@ impl RenderOnce for HudCard {
             hint,
             selected,
             style,
+            caller,
         } = self;
         let mut skin = HudSkin::new(style, p);
         // 占位块一排排贴着摆，发光会压到隔壁：不发光。
         skin.style.glow = false;
         let lettering = skin.lettering(cx);
         let radius = skin.radius(p, 0.0, false);
+        // 字的节点总要有 id：给了就从它派生，没给就从调用处。
+        let text_id = id.clone().unwrap_or(caller);
         let named = |suffix: &str| id.as_ref().map(|id| part(id, suffix));
         // 内容一层：圆角、裁切都在这一层上，长了的字截断在里头。
         // 形状要自己画的样式下，底、边（选中时是那圈粗边）、竖线由 `skin.layer` 画在它的下面。
@@ -156,30 +165,32 @@ impl RenderOnce for HudCard {
             }))
             .child({
                 let line = div()
+                    .id(part(&text_id, "-title"))
+                    .test_support()
                     .w_full()
                     .min_w_0()
                     .truncate()
                     .text_xs()
                     .line_height(px(LINE_HEIGHT))
+                    .role(Role::Label)
+                    .aria_value(title.clone())
                     .child(title.clone().test_text(title));
-                match named("-title") {
-                    Some(id) => line.id(id).test_support().into_any_element(),
-                    None => line.into_any_element(),
-                }
+                line.into_any_element()
             })
             .children(hint.map(|(hint, color)| {
                 let line = div()
+                    .id(part(&text_id, "-hint"))
+                    .test_support()
                     .w_full()
                     .min_w_0()
                     .truncate()
                     .text_xs()
                     .line_height(px(LINE_HEIGHT))
                     .text_color(color.unwrap_or_else(|| p.hud_muted()))
+                    .role(Role::Label)
+                    .aria_value(hint.clone())
                     .child(hint.clone().test_text(hint));
-                match named("-hint") {
-                    Some(id) => line.id(id).test_support().into_any_element(),
-                    None => line.into_any_element(),
-                }
+                line.into_any_element()
             }));
         let body = lettered(body, &lettering);
         let card = div()

@@ -6,8 +6,8 @@ use gpui_kit::base::{RoundedFrameCover, TestTextExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Bounds, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, RenderOnce, Rgba, SharedString, Styled as _, TestSupportExt as _, Window, canvas,
-    container_query, div, point, px,
+    Pixels, RenderOnce, Rgba, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, canvas, container_query, div, point, px,
 };
 
 use crate::fields::part;
@@ -307,6 +307,8 @@ impl RenderOnce for Stage {
                                 .truncate()
                                 .text_sm()
                                 .text_color(p.hud_text)
+                                .role(Role::Label)
+                                .aria_value(title.clone())
                                 .child(title.clone().test_text(title)),
                         )
                         .when(!hint.is_empty(), |block| {
@@ -320,6 +322,8 @@ impl RenderOnce for Stage {
                                     .text_center()
                                     .text_xs()
                                     .text_color(p.hud_muted())
+                                    .role(Role::Label)
+                                    .aria_value(hint.clone())
                                     .child(hint.clone().test_text(hint)),
                             )
                         }),

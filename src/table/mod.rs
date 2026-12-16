@@ -37,6 +37,7 @@
 //! - 表格自己记着的只有滚动位置和拖过的列宽，按 `id` 存在窗口里，`id` 同一个窗口里别重名。
 //! - 行的元素 id 是 `{id}-row-序号`，能排的列头是 `{id}-head-序号`，空状态上的按钮是它自己的 id 加
 //!   `-action`；格子是 gpui-kit 自己的 `("table-cell", 行序号 << 32 | 列序号)`。无头测试里按这个找。
+//! - 列头的字和格子里的字都是 `Label` 节点，读屏软件念得到：`{id}-heading-列序号`、`{id}-cell-行-列`。
 
 use std::{
     cell::{Cell, RefCell},
@@ -55,9 +56,9 @@ use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
-    Window, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Window, div, px,
 };
 
 use crate::empty::empty_block;
@@ -240,6 +241,7 @@ impl TableDelegate for RecordDelegate {
             Some(column) => (column.name.clone(), column.sort.is_some()),
             None => (SharedString::default(), false),
         };
+        let heading = part(&self.shared.id, &format!("-heading-{col_ix}"));
         div()
             .id(part(&self.shared.id, &format!("-head-{col_ix}")))
             .test_support()
@@ -255,7 +257,16 @@ impl TableDelegate for RecordDelegate {
                     },
                 ))
             })
-            .child(div().truncate().child(name.clone().test_text(name)))
+            .child(
+                div()
+                    .id(ElementId::Name(heading))
+                    .test_support()
+                    .truncate()
+                    .when(!name.is_empty(), |text| {
+                        text.role(Role::Label).aria_value(name.clone())
+                    })
+                    .child(name.clone().test_text(name)),
+            )
     }
 
     fn render_tr(
@@ -284,7 +295,15 @@ impl TableDelegate for RecordDelegate {
             Some(text) => {
                 let shown = text(row_ix, col_ix);
                 div()
+                    .id(ElementId::Name(part(
+                        &self.shared.id,
+                        &format!("-cell-{row_ix}-{col_ix}"),
+                    )))
+                    .test_support()
                     .truncate()
+                    .when(!shown.is_empty(), |cell| {
+                        cell.role(Role::Label).aria_value(shown.clone())
+                    })
                     .child(shown.clone().test_text(shown))
                     .into_any_element()
             }
@@ -707,6 +726,7 @@ impl RenderOnce for RecordEmpty {
             .flex_col()
             .justify_center()
             .child(empty_block(
+                self.id.clone(),
                 self.palette,
                 self.icon,
                 self.title,

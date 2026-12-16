@@ -6,9 +6,9 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div,
-    px, svg,
+    App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px,
+    svg,
 };
 
 use crate::palette::Palette;
@@ -78,9 +78,11 @@ pub(crate) fn icon_button(
         )
 }
 
-/// 一小块圆角的短文字：分节标题后面的计数这类。
-pub(crate) fn pill(p: Palette, text: SharedString) -> Div {
+/// 一小块圆角的短文字：分节标题后面的计数这类。是个 `Label` 节点，`id` 由调用方给。
+pub(crate) fn pill(p: Palette, id: ElementId, text: SharedString) -> impl IntoElement {
     div()
+        .id(id)
+        .test_support()
         .flex_shrink_0()
         .h(px(16.0))
         .px(px(5.0))
@@ -90,5 +92,7 @@ pub(crate) fn pill(p: Palette, text: SharedString) -> Div {
         .bg(Palette::tint(p.accent_bg, 0.2))
         .text_xs()
         .text_color(p.text_primary)
+        .role(Role::Label)
+        .aria_value(text.clone())
         .child(text.clone().test_text(text))
 }

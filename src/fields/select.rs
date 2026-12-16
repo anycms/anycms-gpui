@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use super::{
-    FIELD_HEIGHT, field_row, invalid_focus, invalid_ring, kit_radius, part,
+    FIELD_HEIGHT, field_row_in, invalid_focus, invalid_ring, kit_radius, part,
     segmented::segmented_index,
 };
 use crate::palette::Palette;
@@ -143,8 +143,9 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SelectField<V> {
             control = control.flex_1().min_w(px(0.0));
             return control.into_any_element();
         }
-        field_row(
+        field_row_in(
             self.palette,
+            ElementId::Name(part(&self.id, "-label")),
             self.label.clone(),
             control.w(px(240.0)).into_any_element(),
         )

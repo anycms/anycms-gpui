@@ -15,7 +15,7 @@ use super::{
     PropertyFilter, PropertyPanel, PropertyRow, PropertyStyle, SectionLook, Side,
     panel::PanelChild,
     row::{RowContext, RowData},
-    shared::{Click, icon_button, id_name, pill},
+    shared::{Click, icon_button, id_name, named, pill},
 };
 
 pub(crate) enum Entry {
@@ -214,6 +214,8 @@ impl PropertySection {
                 })
         };
         let title = div()
+            .id(named(&id_name(&self.id), "-title"))
+            .test_support()
             .min_w(px(0.0))
             .truncate()
             .text_sm()
@@ -225,6 +227,8 @@ impl PropertySection {
                 true => p.text_muted,
                 false => p.text_primary,
             })
+            .role(Role::Label)
+            .aria_value(self.title.clone())
             .child(self.title.clone().test_text(self.title.clone()));
         let icon = self.icon.as_ref().map(|icon| {
             svg()
@@ -271,7 +275,11 @@ impl PropertySection {
             })
             .children(icon)
             .child(title)
-            .children(self.badge.as_ref().map(|badge| pill(p, badge.clone())))
+            .children(
+                self.badge
+                    .as_ref()
+                    .map(|badge| pill(p, named(&id_name(&self.id), "-badge"), badge.clone())),
+            )
             .child(div().flex_1().min_w(px(0.0)))
             .children(self.tools)
             .when(style.chevron == Side::Trailing, |header| {

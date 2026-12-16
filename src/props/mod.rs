@@ -39,7 +39,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, px,
 };
 
-use crate::fields::{FIELD_GAP, FIELD_HEIGHT, FIELD_LABEL_WIDTH};
+use crate::fields::{FIELD_GAP, FIELD_HEIGHT, FIELD_LABEL_WIDTH, here, part};
 use crate::palette::Palette;
 
 pub use footer::FormFooter;
@@ -149,18 +149,25 @@ pub fn property_section_body(open: bool, body: impl IntoElement) -> Option<Div> 
 }
 
 /// 属性面板的名称列：固定宽，和表单行的名称列（`field_label`）在同一条竖线上。
-fn property_label(palette: Palette, label: &str) -> Div {
+/// 字是个 `Label` 节点，id 取自调用处。
+#[track_caller]
+fn property_label(palette: Palette, label: &str) -> impl IntoElement {
     let text = label.to_owned();
     div()
+        .id(here())
+        .test_support()
         .w(px(FIELD_LABEL_WIDTH))
         .flex_shrink_0()
         .truncate()
         .text_sm()
         .text_color(palette.text_muted)
+        .role(Role::Label)
+        .aria_value(text.clone())
         .child(text.clone().test_text(text))
 }
 
-/// 属性面板的一行：名称列，然后是占满余下宽度的控件。
+/// 属性面板的一行：名称列，然后是占满余下宽度的控件。名称列的 id 取自调用处。
+#[track_caller]
 pub fn property_row(palette: Palette, label: &str, control: impl IntoElement) -> Div {
     div()
         .flex()
@@ -280,8 +287,9 @@ pub fn property_segments<V: Copy + 'static, const N: usize>(
     for (key, label, value) in segments {
         let disabled = is_disabled(value);
         let on_pick = on_pick.clone();
+        let segment_id = ElementId::Name(format!("{id}-{key}").into());
         let mut segment = div()
-            .id(ElementId::Name(format!("{id}-{key}").into()))
+            .id(segment_id.clone())
             .test_support()
             .role(Role::Button)
             .aria_label(label)
@@ -304,12 +312,23 @@ pub fn property_segments<V: Copy + 'static, const N: usize>(
                 .hover(move |s| s.bg(palette.button_hover_bg))
                 .on_click(move |_, window, cx| on_pick(value, window, cx));
         }
-        row = row.child(segment.child(label.test_text(label)));
+        // 段是个按钮，名字已经有了；字自己再挂一个 `Label` 节点，规矩统一。
+        row = row.child(
+            segment.child(
+                div()
+                    .id(ElementId::Name(part(&segment_id, "-label")))
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_value(label)
+                    .child(label.test_text(label)),
+            ),
+        );
     }
     row
 }
 
 /// 属性面板的开关行：名称列，开关靠右，和别的行同高。开关的无障碍名称就是名称列的文字。
+#[track_caller]
 pub fn property_toggle(
     palette: Palette,
     label: &str,

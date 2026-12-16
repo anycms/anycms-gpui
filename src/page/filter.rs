@@ -101,6 +101,8 @@ impl RenderOnce for FilterChip {
             .min_w_0()
             .max_w(px(CHIP_TEXT))
             .truncate()
+            .role(Role::Label)
+            .aria_value(self.text.clone())
             .child(self.text.clone().test_text(self.text.clone()));
         let removable = self.on_remove.is_some();
         let cross = self.on_remove.map(|on_remove| {
@@ -187,7 +189,7 @@ struct SearchState {
 
 /// 筛选条。`id` 要在窗口里唯一：搜索框是它加 `-search`、`-search-input`，每个筛选项的控件是它加
 /// `-filter-序号`，条件条那一行是它加 `-chips`，条件条是它加 `-chip-search`、`-chip-序号`，
-/// 「清空筛选」是它加 `-reset`。
+/// 「清空筛选」是它加 `-reset`（它的字是 `-reset-label`）。
 ///
 /// 按名称找得着的：搜索框的名字是 `search` 给的 `label`，「清空筛选」的名字是 `on_reset` 给的那段文字，
 /// 条件条的叉是「移除」加条上的字。
@@ -415,7 +417,15 @@ impl RenderOnce for FilterBar {
                         }
                         on_reset(window, cx);
                     })
-                    .child(label.clone().test_text(label))
+                    // 按钮的名字已经有了；字自己再挂一个 `Label` 节点，规矩统一。
+                    .child(
+                        div()
+                            .id(ElementId::Name(part(&id, "-reset-label")))
+                            .test_support()
+                            .role(Role::Label)
+                            .aria_value(label.clone())
+                            .child(label.clone().test_text(label)),
+                    )
             });
 
         // 工具栏。放不下就换行：搜索框最窄压到 SEARCH_MIN，筛选项不收缩，哪一组放不下就整组换到下一行。

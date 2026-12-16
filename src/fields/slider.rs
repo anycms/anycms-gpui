@@ -12,12 +12,12 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, ElementId, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, SharedString, Styled, Subscription, TestSupportExt as _,
-    Window, div, px,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled,
+    Subscription, TestSupportExt as _, Window, div, px,
 };
 
 use super::number::{clamp_to_step, format_field_value, parse_field_value};
-use super::{FIELD_NUMBER_WIDTH, field_row, invalid_focus, invalid_ring, kit_radius, part};
+use super::{FIELD_NUMBER_WIDTH, field_row_in, invalid_focus, invalid_ring, kit_radius, part};
 use crate::palette::Palette;
 
 pub type SliderHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
@@ -229,8 +229,12 @@ impl RenderOnce for SliderField {
             .when_some(self.suffix.clone(), |d, suffix| {
                 d.child(
                     div()
+                        .id(ElementId::Name(part(&self.id.clone(), "-suffix")))
+                        .test_support()
                         .text_sm()
                         .text_color(self.palette.text_muted)
+                        .role(Role::Label)
+                        .aria_value(suffix.clone())
                         .child(suffix.clone().test_text(suffix)),
                 )
             });
@@ -242,7 +246,13 @@ impl RenderOnce for SliderField {
             .child(if self.bare {
                 control
             } else {
-                field_row(self.palette, self.label.clone(), control).into_any_element()
+                field_row_in(
+                    self.palette,
+                    ElementId::Name(part(&self.id, "-label")),
+                    self.label.clone(),
+                    control,
+                )
+                .into_any_element()
             })
             .into_any_element()
     }

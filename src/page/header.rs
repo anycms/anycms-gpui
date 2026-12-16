@@ -26,11 +26,11 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::breadcrumb::{Breadcrumb, BreadcrumbItem};
 use gpui_kit::{
     AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, TestSupportExt as _, Window, div,
-    px,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window, div, px,
 };
 
-use crate::fields::part;
+use crate::fields::{here, part};
 use crate::page::status::StatusTag;
 use crate::palette::Palette;
 
@@ -38,9 +38,12 @@ use crate::palette::Palette;
 const GAP: f32 = 8.0;
 
 /// 页头。自己不带状态，不用 `id`；要在无头测试里找它就给一个（[`PageHeader::id`]）。
+/// 标题和说明都是 `Label` 节点，读屏软件念得到；没给 `id` 的话节点的 id 取自调用处。
 #[derive(IntoElement)]
 pub struct PageHeader {
     id: Option<ElementId>,
+    /// 没给 `id` 时标题和说明的节点 id 从它派生：取自调用处。
+    caller: ElementId,
     palette: Palette,
     title: SharedString,
     crumbs: Vec<BreadcrumbItem>,
@@ -51,9 +54,11 @@ pub struct PageHeader {
 
 impl PageHeader {
     /// 只有标题的页头；面包屑、状态、说明、操作用下面的写法往上加。
+    #[track_caller]
     pub fn new(palette: Palette, title: impl Into<SharedString>) -> Self {
         Self {
             id: None,
+            caller: here(),
             palette,
             title: title.into(),
             crumbs: Vec::new(),
@@ -65,7 +70,7 @@ impl PageHeader {
 
     /// 给它一个 `id`，同一个窗口里别重名：页头、面包屑那一行（加 `-crumbs`）、标题（加 `-title`）、
     /// 操作按钮那一组（加 `-actions`）、说明（加 `-description`）就能在无头测试里按 id 找到。
-    /// 一个视图里画好几个页头时也要给（比如在循环里）：不给的话面包屑的元素 id 取自它在代码里的位置，
+    /// 一个视图里画好几个页头时也要给（比如在循环里）：不给的话面包屑、标题和说明的元素 id 取自调用处，
     /// 所有页头共用的就是那一个，会重名。
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
@@ -105,6 +110,8 @@ impl RenderOnce for PageHeader {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let p = self.palette;
         let id = self.id;
+        // 字的节点总要有 id：给了就从它派生，没给就从调用处。
+        let text_id = id.clone().unwrap_or(self.caller);
         let named = |suffix: &str| id.as_ref().map(|id| part(id, suffix));
 
         // 面包屑那一行：直接用 gpui-kit 的 Breadcrumb。特别长了就在页头的右边裁掉，不出界。
@@ -128,16 +135,17 @@ impl RenderOnce for PageHeader {
 
         let title = {
             let title = div()
+                .id(part(&text_id, "-title"))
+                .test_support()
                 .min_w_0()
                 .truncate()
                 .text_lg()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.text_primary)
+                .role(Role::Label)
+                .aria_value(self.title.clone())
                 .child(self.title.clone().test_text(self.title.clone()));
-            match named("-title") {
-                Some(id) => title.id(id).test_support().into_any_element(),
-                None => title.into_any_element(),
-            }
+            title.into_any_element()
         };
         // 标题和状态标签在左：标题放得下就只有文字那么大，放不下它收缩、省略号截断，标签不缩。
         let left = div()
@@ -172,16 +180,17 @@ impl RenderOnce for PageHeader {
             .children(actions);
 
         let description = self.description.map(|text| {
-            let line = div()
+            div()
+                .id(part(&text_id, "-description"))
+                .test_support()
                 .min_w_0()
                 .truncate()
                 .text_sm()
                 .text_color(p.text_muted)
-                .child(text.clone().test_text(text));
-            match named("-description") {
-                Some(id) => line.id(id).test_support().into_any_element(),
-                None => line.into_any_element(),
-            }
+                .role(Role::Label)
+                .aria_value(text.clone())
+                .child(text.clone().test_text(text))
+                .into_any_element()
         });
 
         let header = div()

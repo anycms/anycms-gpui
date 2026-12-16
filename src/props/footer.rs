@@ -19,7 +19,8 @@ use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Rgba,
-    SharedString, Styled as _, TestSupportExt as _, Window, div, px,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    div, px,
 };
 
 use crate::fields::{FIELD_HEIGHT, part};
@@ -159,7 +160,11 @@ impl RenderOnce for FormFooter {
                     .truncate()
                     .text_sm()
                     .text_color(self.note_color.unwrap_or(p.text_muted))
-                    .children(self.note.map(|note| note.clone().test_text(note))),
+                    .when_some(self.note.clone(), |note, text| {
+                        note.role(Role::Label)
+                            .aria_value(text.clone())
+                            .child(text.clone().test_text(text))
+                    }),
             )
             .children(
                 self.reset

@@ -19,7 +19,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AnyView, App, AppContext as _, Axis, Bounds, BoxShadow, Context, Div, Element,
     ElementId, Empty, GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement,
-    LayoutId, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Rgba,
+    LayoutId, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Rgba, Role,
     SharedString, Stateful, StatefulInteractiveElement as _, Style, StyleRefinement, Styled as _,
     TestSupportExt as _, WeakEntity, Window, div, point, px, size, svg,
 };
@@ -185,6 +185,7 @@ fn right_top_group(node: &PaneNode) -> Option<NodeId> {
 }
 
 /// 一块面板的标题：经 [`PortalPanelHandle`] 放进来的画它的标题，其余的画名字（登记成测试文字）。
+/// 用在页签里，外面包着标题的 `Label` 节点（`tabset::tab`）。
 pub(super) fn title_of(
     panel: &Arc<dyn PanelView>,
     window: &mut Window,
@@ -195,6 +196,23 @@ pub(super) fn title_of(
         None => {
             let name = panel_name(panel, cx);
             name.clone().test_text(name).into_any_element()
+        }
+    }
+}
+
+/// 拖动时跟着鼠标走的那一小块里的标题：名字是个 `Label` 节点，读屏软件念得到；自己画标题的面板还是画它的。
+fn drag_title(panel: &Arc<dyn PanelView>, window: &mut Window, cx: &mut App) -> AnyElement {
+    match PortalPanelHandle::of(panel) {
+        Some(handle) => handle.title(window, cx),
+        None => {
+            let name = panel_name(panel, cx);
+            div()
+                .id("portal-drag-title")
+                .test_support()
+                .role(Role::Label)
+                .aria_value(name.clone())
+                .child(name.clone().test_text(name))
+                .into_any_element()
         }
     }
 }
@@ -232,7 +250,7 @@ impl Render for DragPreview {
             .bg(p.panel_bg)
             .text_sm()
             .text_color(p.text_primary)
-            .child(title_of(&self.panel, window, cx))
+            .child(drag_title(&self.panel, window, cx))
     }
 }
 

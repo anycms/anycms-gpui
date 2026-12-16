@@ -41,7 +41,8 @@
 //! - 页签行可以在内容框的上、下、左、右：`placement`。页签多了就顺着排的方向滚动，换了页，当前页自动滚进视野。
 //! - 键盘：`Tab` 进到页签行，顺着排的方向的箭头键在页签间移动，回车或空格选中；`Home` / `End` 跳到头尾。
 //! - 页签的元素 id 是 `tabset-tab-序号`，关闭按钮是 `tabset-close-序号`，内容框是 `tabset-content`。
-//! - 页签的无障碍名称是它的标题，关闭按钮是「关闭」加标题；标题和徽标登记成测试文字。
+//! - 页签的无障碍名称是它的标题，关闭按钮是「关闭」加标题；标题和徽标登记成测试文字，
+//!   各是一个 `Label` 节点（id 从页签的派生，加 `-label`、`-badge`），读屏软件念得到。
 
 use std::{
     cell::RefCell,
@@ -61,6 +62,7 @@ use gpui_kit::{
     canvas, div, fill, point, px, size, svg,
 };
 
+use crate::fields::part;
 use crate::palette::Palette;
 
 pub mod style;
@@ -785,10 +787,13 @@ pub(crate) fn tab(
 
     let accent: Hsla = p.accent_bg.into();
     let (tab_id, close_id) = ids;
+    // 标题和徽标都是 `Label` 节点，id 从页签的派生。
+    let label_id = part(&tab_id, "-label");
+    let badge_id = part(&tab_id, "-badge");
     let close =
         close.map(|(icon, on_close)| (icon, on_close, SharedString::from(format!("关闭 {name}"))));
     let mut tab = Tab::new(tab_id)
-        .accessibility_label(name)
+        .accessibility_label(name.clone())
         .selected(selected)
         .disabled(disabled)
         .focus_visible(move |style| {
@@ -823,11 +828,17 @@ pub(crate) fn tab(
         ));
     }
     // 标题画在哪儿要记下来，贴着标题的选中标记才知道自己多长。
+    // 页签的名字已经有了（`accessibility_label`）；标题自己再挂一个 `Label` 节点，规矩统一。
+    let label_node = div()
+        .id(ElementId::Name(label_id))
+        .test_support()
+        .role(Role::Label)
+        .aria_value(name.clone())
+        .min_w_0()
+        .truncate();
     let label_element = match label_slots {
-        Some(slots) => div()
+        Some(slots) => label_node
             .relative()
-            .min_w_0()
-            .truncate()
             .on_prepaint(move |bounds, _, _| {
                 if let Some(slot) = slots.borrow_mut().get_mut(ix) {
                     *slot = Some(bounds);
@@ -835,12 +846,14 @@ pub(crate) fn tab(
             })
             .child(label)
             .into_any_element(),
-        None => div().min_w_0().truncate().child(label).into_any_element(),
+        None => label_node.child(label).into_any_element(),
     };
     tab = tab.child(label_element).children(suffix);
     if let Some(badge) = badge {
         tab = tab.child(
             div()
+                .id(ElementId::Name(badge_id))
+                .test_support()
                 .flex_shrink_0()
                 .h(px(16.0))
                 .px(px(5.0))
@@ -850,6 +863,8 @@ pub(crate) fn tab(
                 .text_xs()
                 .bg(Palette::tint(p.accent_bg, 0.16))
                 .text_color(p.accent_bg)
+                .role(Role::Label)
+                .aria_value(badge.clone())
                 .child(badge.clone().test_text(badge)),
         );
     }

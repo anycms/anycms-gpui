@@ -9,7 +9,8 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, SharedString, Styled, TestSupportExt as _, Window, div, px, svg,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _,
+    Window, div, px, svg,
 };
 
 use crate::palette::Palette;
@@ -121,6 +122,9 @@ impl RowData {
                 true => p.danger,
                 false => p.text_muted,
             })
+            .when(!self.label.is_empty(), |label| {
+                label.role(Role::Label).aria_value(self.label.clone())
+            })
             .child(self.label.clone().test_text(self.label.clone()));
         // 必填的标记排在名称前面，自己不收缩：名称再长，让出地方的是名称自己的尾巴。
         let mark = (self.required && !self.label.is_empty()).then(|| {
@@ -158,8 +162,12 @@ impl RowData {
                 )
                 .child(
                     div()
+                        .id(named(cx.prefix, &format!("-row-{}-invalid", self.key)))
+                        .test_support()
                         .flex_1()
                         .min_w(px(0.0))
+                        .role(Role::Label)
+                        .aria_value(message.clone())
                         .child(message.clone().test_text(message)),
                 )
         });
@@ -306,11 +314,15 @@ impl RowData {
         if let Some(hint) = self.hint {
             block = block.child(
                 div()
+                    .id(named(cx.prefix, &format!("-row-{}-hint", self.key)))
+                    .test_support()
                     .pl(left)
                     .pr(px(cx.right))
                     .pb(px(4.0))
                     .text_xs()
                     .text_color(p.text_faint)
+                    .role(Role::Label)
+                    .aria_value(hint.clone())
                     .child(hint.clone().test_text(hint)),
             );
         }

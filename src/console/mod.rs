@@ -41,9 +41,9 @@ use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, ElementId, FollowMode, Font, Hsla, InteractiveElement as _,
-    IntoElement, ListAlignment, ListState, ParentElement as _, Pixels, RenderOnce, Rgba,
-    SharedString, Styled as _, TestSupportExt as _, TextRun, Window, div, list, px, rems,
-    transparent_black,
+    IntoElement, ListAlignment, ListState, ParentElement as _, Pixels, RenderOnce, Rgba, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, TextRun,
+    Window, div, list, px, rems, transparent_black,
 };
 
 use crate::fields::part;
@@ -263,6 +263,7 @@ impl Shared {
             .font_family(self.font.family.clone())
             .text_xs()
             .line_height(px(LINE_HEIGHT))
+            // 三格的字都是 `Label` 节点，读屏软件一行一行念得到。
             .when_some(time_width, |this, width| {
                 this.child(
                     div()
@@ -274,7 +275,9 @@ impl Shared {
                         .whitespace_nowrap()
                         .text_color(p.text_faint)
                         .when_some(line.time.clone(), |this, time| {
-                            this.child(time.clone().test_text(time))
+                            this.role(Role::Label)
+                                .aria_value(time.clone())
+                                .child(time.clone().test_text(time))
                         }),
                 )
             })
@@ -287,6 +290,8 @@ impl Shared {
                     .mr(px(ROW_PAD_X))
                     .whitespace_nowrap()
                     .text_color(line.level.color(p))
+                    .role(Role::Label)
+                    .aria_value(label.clone())
                     .child(label.clone().test_text(label)),
             )
             .child(
@@ -296,6 +301,8 @@ impl Shared {
                     .flex_1()
                     .min_w(px(0.0))
                     .text_color(p.text_primary)
+                    .role(Role::Label)
+                    .aria_value(line.text.clone())
                     .child(line.text.clone().test_text(line.text)),
             )
             .into_any_element()
@@ -628,6 +635,8 @@ impl RenderOnce for LogConsole {
                                 .justify_center()
                                 .text_sm()
                                 .text_color(p.text_muted)
+                                .role(Role::Label)
+                                .aria_value(text.clone())
                                 .child(text.clone().test_text(text)),
                         )
                         .into_any_element(),

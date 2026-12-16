@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, CursorStyle, ElementId, Entity, Focusable as _,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
-    Point, Render, RenderOnce, Rgba, SharedString, StatefulInteractiveElement as _, Styled,
+    Point, Render, RenderOnce, Rgba, Role, SharedString, StatefulInteractiveElement as _, Styled,
     Subscription, TestSupportExt as _, Window, div, px,
 };
 
@@ -360,6 +360,8 @@ impl RenderOnce for NumberField {
                     .and_then(|axis| axis_color(self.palette, axis))
                     .unwrap_or(self.palette.text_muted),
             )
+            .role(Role::Label)
+            .aria_value(self.label.clone())
             .cursor(CursorStyle::ResizeLeftRight)
             .on_mouse_down(MouseButton::Left, remember_press(&press))
             .on_drag(
@@ -401,8 +403,12 @@ impl RenderOnce for NumberField {
         if let Some(suffix) = self.suffix.clone() {
             input_element = input_element.suffix(
                 div()
+                    .id(ElementId::Name(part(&self.id.clone(), "-suffix")))
+                    .test_support()
                     .text_sm()
                     .text_color(self.palette.text_muted)
+                    .role(Role::Label)
+                    .aria_value(suffix.clone())
                     .child(suffix.clone().test_text(suffix)),
             );
         }

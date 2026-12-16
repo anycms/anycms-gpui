@@ -6,11 +6,12 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::{
     AnyElement, App, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Rgba, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled,
+    RenderOnce, Rgba, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled,
     TestSupportExt as _, Window, div, px, svg, transparent_black,
 };
 
 use crate::empty::empty_block;
+use crate::fields::here;
 use crate::palette::Palette;
 
 use super::{
@@ -225,6 +226,7 @@ impl RenderOnce for PropertyPanel {
 }
 
 /// 面板顶上的一块：选中对象的名字，底下一行小字，末尾放几个按钮（Unity 组件标题、Xcode 的标题栏）。
+/// 名字和小字都是 `Label` 节点，id 从标题派生（`{标题}-title`、`{标题}-subtitle`），同一个父节点下标题别重复。
 #[derive(IntoElement)]
 pub struct PropertyHeader {
     palette: Palette,
@@ -314,16 +316,24 @@ impl RenderOnce for PropertyHeader {
                     .gap(px(1.0))
                     .child(
                         div()
+                            .id(named(&self.key, "-title"))
+                            .test_support()
                             .truncate()
                             .text_sm()
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .role(Role::Label)
+                            .aria_value(self.title.clone())
                             .child(self.title.clone().test_text(self.title)),
                     )
                     .children(self.subtitle.map(|subtitle| {
                         div()
+                            .id(named(&self.key, "-subtitle"))
+                            .test_support()
                             .truncate()
                             .text_xs()
                             .text_color(p.text_faint)
+                            .role(Role::Label)
+                            .aria_value(subtitle.clone())
                             .child(subtitle.clone().test_text(subtitle))
                     })),
             )
@@ -332,22 +342,26 @@ impl RenderOnce for PropertyHeader {
 }
 
 /// 没有选中任何东西的时候画这块：一个图标、一句话、一行提示。
+/// 标题和提示的节点 id 取自调用处：同一个父节点下画好几个的（循环里）会重名，读屏软件只念得到第一个。
 #[derive(IntoElement)]
 pub struct PropertyEmpty {
     palette: Palette,
     icon: Option<SharedString>,
     title: SharedString,
     hint: Option<SharedString>,
+    caller: ElementId,
 }
 
 impl PropertyEmpty {
     /// 空状态：一句「没有选中图层」这样的话。
+    #[track_caller]
     pub fn new(palette: Palette, title: impl Into<SharedString>) -> Self {
         Self {
             palette,
             icon: None,
             title: title.into(),
             hint: None,
+            caller: here(),
         }
     }
 
@@ -365,6 +379,13 @@ impl PropertyEmpty {
 
 impl RenderOnce for PropertyEmpty {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        empty_block(self.palette, self.icon, self.title, self.hint, None)
+        empty_block(
+            self.caller,
+            self.palette,
+            self.icon,
+            self.title,
+            self.hint,
+            None,
+        )
     }
 }
