@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::base::FocusableExt as _;
+use gpui_kit::base::{FocusableExt as _, TestTextExt as _};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{
     Sizable as _, Size,
@@ -183,6 +183,9 @@ impl RenderOnce for SliderField {
             .min_w(px(0.0))
             .child(
                 Slider::new(&slider)
+                    .when(!self.label.is_empty(), |slider| {
+                        slider.accessibility_label(self.label.clone())
+                    })
                     .flex_1()
                     .disabled(self.disabled)
                     .bg(self.palette.accent_bg)
@@ -228,7 +231,7 @@ impl RenderOnce for SliderField {
                     div()
                         .text_sm()
                         .text_color(self.palette.text_muted)
-                        .child(suffix),
+                        .child(suffix.clone().test_text(suffix)),
                 )
             });
         let control = control.into_any_element();

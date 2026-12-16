@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::{
     App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, RenderOnce, Rgba, Role, SharedString, StatefulInteractiveElement as _,
@@ -26,6 +27,7 @@ pub fn segmented_index<V: PartialEq>(
 }
 
 /// 分段控件：选中项是中性底色加高亮文字；每一段的 id 是 `segment-0`、`segment-1`。
+/// 每一段是个单选项，无障碍名称是它的文字；文字登记成测试文字。
 ///
 /// 鼠标点哪段选哪段。键盘上整组一个停靠点：Tab 进来落在选中的那一段，方向键
 /// （左右上下都行）把待选段挪到上/下一段，首尾绕回，空格或回车确认、这时才报
@@ -199,8 +201,9 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for Segmented<V> {
                 } else {
                     accesskit::Toggled::False
                 })
+                .aria_label(label.clone())
                 .hover(move |s| s.bg(p.button_hover_bg))
-                .child(label);
+                .child(label.clone().test_text(label));
             if is_pending {
                 // 待选框画在段里面的一圈：不占布局，字不挪。
                 segment = segment.child(

@@ -41,6 +41,7 @@
 //! - 页签行可以在内容框的上、下、左、右：`placement`。页签多了就顺着排的方向滚动，换了页，当前页自动滚进视野。
 //! - 键盘：`Tab` 进到页签行，顺着排的方向的箭头键在页签间移动，回车或空格选中；`Home` / `End` 跳到头尾。
 //! - 页签的元素 id 是 `tabset-tab-序号`，关闭按钮是 `tabset-close-序号`，内容框是 `tabset-content`。
+//! - 页签的无障碍名称是它的标题，关闭按钮是「关闭」加标题；标题和徽标登记成测试文字。
 
 use std::{
     cell::RefCell,
@@ -48,12 +49,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::base::{ElementExt as _, ScrollableMask, StyledExt as _, Tab, Tabs};
+use gpui_kit::base::{
+    ElementExt as _, ScrollableMask, StyledExt as _, Tab, Tabs, TestTextExt as _,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Axis, Bounds, BoxShadow, Corners, Div, ElementId, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, PathBuilder, Pixels,
-    Point, Refineable as _, RenderOnce, Rgba, ScrollHandle, SharedString, Stateful,
+    Point, Refineable as _, RenderOnce, Rgba, Role, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, TestSupportExt as _, Window,
     canvas, div, fill, point, px, size, svg,
 };
@@ -730,9 +733,10 @@ fn paint_mark(
     window.paint_quad(fill(rect, indicator.color).corner_radii(indicator.radius));
 }
 
-/// 一个页签里画的东西。`label` 是标题，其余都可以没有。
+/// 一个页签里画的东西。`label` 是标题，`name` 是它的无障碍名称，其余都可以没有。
 pub(crate) struct TabContent {
     pub(crate) label: AnyElement,
+    pub(crate) name: SharedString,
     pub(crate) icon: Option<SharedString>,
     pub(crate) badge: Option<SharedString>,
     pub(crate) prefix: Option<AnyElement>,
@@ -757,6 +761,7 @@ pub(crate) fn tab(
 ) -> Tab {
     let TabContent {
         label,
+        name,
         icon,
         badge,
         prefix,
@@ -780,7 +785,10 @@ pub(crate) fn tab(
 
     let accent: Hsla = p.accent_bg.into();
     let (tab_id, close_id) = ids;
+    let close =
+        close.map(|(icon, on_close)| (icon, on_close, SharedString::from(format!("关闭 {name}"))));
     let mut tab = Tab::new(tab_id)
+        .accessibility_label(name)
         .selected(selected)
         .disabled(disabled)
         .focus_visible(move |style| {
@@ -842,11 +850,11 @@ pub(crate) fn tab(
                 .text_xs()
                 .bg(Palette::tint(p.accent_bg, 0.16))
                 .text_color(p.accent_bg)
-                .child(badge),
+                .child(badge.clone().test_text(badge)),
         );
     }
     // 关闭按钮排在最后。鼠标中键也是关。
-    if let Some((close_icon, on_close)) = close {
+    if let Some((close_icon, on_close, close_name)) = close {
         tab = tab
             .on_mouse_down(MouseButton::Middle, {
                 let on_close = on_close.clone();
@@ -859,6 +867,8 @@ pub(crate) fn tab(
                 div()
                     .id(close_id)
                     .test_support()
+                    .role(Role::Button)
+                    .aria_label(close_name)
                     .flex_shrink_0()
                     .size(px(16.0))
                     .flex()
@@ -1189,7 +1199,12 @@ impl RenderOnce for TabSet {
                     ix,
                     (("tabset-tab", ix).into(), ("tabset-close", ix).into()),
                     TabContent {
-                        label: item.label.into_any_element(),
+                        label: item
+                            .label
+                            .clone()
+                            .test_text(item.label.clone())
+                            .into_any_element(),
+                        name: item.label,
                         icon: item.icon,
                         badge: item.badge,
                         prefix: item.prefix,

@@ -31,10 +31,11 @@ mod style;
 
 use std::collections::HashSet;
 
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
+    ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
     TestSupportExt as _, Window, div, px,
 };
 
@@ -149,13 +150,14 @@ pub fn property_section_body(open: bool, body: impl IntoElement) -> Option<Div> 
 
 /// 属性面板的名称列：固定宽，和表单行的名称列（`field_label`）在同一条竖线上。
 fn property_label(palette: Palette, label: &str) -> Div {
+    let text = label.to_owned();
     div()
         .w(px(FIELD_LABEL_WIDTH))
         .flex_shrink_0()
         .truncate()
         .text_sm()
         .text_color(palette.text_muted)
-        .child(label.to_owned())
+        .child(text.clone().test_text(text))
 }
 
 /// 属性面板的一行：名称列，然后是占满余下宽度的控件。
@@ -256,6 +258,7 @@ pub fn property_span(control: impl IntoElement, slot: Option<AnyElement>) -> Div
 
 /// 并排的几个等宽文字按钮，合起来占满控件区；点了就做事，不保持选中。
 /// `is_disabled` 判定的那一段只显示淡字，没有悬停底色也不响应点击。
+/// 每一段是个按钮，文字就是它的无障碍名称。
 pub fn property_segments<V: Copy + 'static, const N: usize>(
     palette: Palette,
     id: &'static str,
@@ -280,6 +283,8 @@ pub fn property_segments<V: Copy + 'static, const N: usize>(
         let mut segment = div()
             .id(ElementId::Name(format!("{id}-{key}").into()))
             .test_support()
+            .role(Role::Button)
+            .aria_label(label)
             .flex_1()
             .min_w(px(0.0))
             .h(px(FIELD_HEIGHT - 4.0))
@@ -299,12 +304,12 @@ pub fn property_segments<V: Copy + 'static, const N: usize>(
                 .hover(move |s| s.bg(palette.button_hover_bg))
                 .on_click(move |_, window, cx| on_pick(value, window, cx));
         }
-        row = row.child(segment.child(label));
+        row = row.child(segment.child(label.test_text(label)));
     }
     row
 }
 
-/// 属性面板的开关行：名称列，开关靠右，和别的行同高。
+/// 属性面板的开关行：名称列，开关靠右，和别的行同高。开关的无障碍名称就是名称列的文字。
 pub fn property_toggle(
     palette: Palette,
     label: &str,
@@ -312,6 +317,7 @@ pub fn property_toggle(
     on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> Div {
     let switch = Switch::new(ElementId::Name(format!("toggle-{label}").into()))
+        .accessibility_label(label.to_owned())
         .checked(checked)
         .color(Hsla::from(palette.accent_bg))
         .on_click(move |next: &bool, window, cx| on_toggle(*next, window, cx));

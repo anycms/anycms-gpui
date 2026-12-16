@@ -1,11 +1,12 @@
 //! 分节：标题行加正文。正文里的行一行行加进来（`row`），收起时整段不画。
 //! 搜索的时候只留匹配上的行，没一行匹配的整节不画，匹配上的节都按展开画（Unreal 的做法）。
 
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Empty, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    Styled, TestSupportExt as _, Window, div, px, svg,
+    IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px, svg,
 };
 
 use crate::palette::Palette;
@@ -224,7 +225,7 @@ impl PropertySection {
                 true => p.text_muted,
                 false => p.text_primary,
             })
-            .child(self.title.clone());
+            .child(self.title.clone().test_text(self.title.clone()));
         let icon = self.icon.as_ref().map(|icon| {
             svg()
                 .path(icon.clone())
@@ -232,9 +233,14 @@ impl PropertySection {
                 .size(px(12.0))
                 .text_color(p.text_muted)
         });
+        let name = self.title.clone();
         div()
             .id(self.id.clone())
             .test_support()
+            // 整行点得动，是个按钮：名字是标题，开没开报给读屏软件。
+            .role(Role::Button)
+            .aria_label(name)
+            .aria_expanded(open)
             .flex_shrink_0()
             .h(if card {
                 style.header_height() + px(4.0)

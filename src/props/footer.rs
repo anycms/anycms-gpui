@@ -13,6 +13,7 @@
 //! }
 //! ```
 
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -28,6 +29,7 @@ use super::shared::Run;
 
 /// 提交栏。按钮从左到右是重置、取消、保存，哪个没给就不画；`id` 要在窗口里唯一，
 /// 按钮的元素 id 是它加 `-reset`、`-cancel`、`-submit`，小字是它加 `-note`。
+/// 按钮的无障碍名称是它的文字，小字登记成测试文字。
 #[derive(IntoElement)]
 pub struct FormFooter {
     id: ElementId,
@@ -157,7 +159,7 @@ impl RenderOnce for FormFooter {
                     .truncate()
                     .text_sm()
                     .text_color(self.note_color.unwrap_or(p.text_muted))
-                    .children(self.note),
+                    .children(self.note.map(|note| note.clone().test_text(note))),
             )
             .children(
                 self.reset

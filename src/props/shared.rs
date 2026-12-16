@@ -2,12 +2,13 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px,
-    svg,
+    Role, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div,
+    px, svg,
 };
 
 use crate::palette::Palette;
@@ -34,6 +35,7 @@ pub(crate) fn named(prefix: &SharedString, suffix: &str) -> ElementId {
 
 /// 标题行、行尾的小图标按钮：方的，悬停有底色，停一会儿出提示。
 /// `shown` 是假的话要鼠标停在所在的那一行上才出来；位置一直留着，出来时别的控件不挪。
+/// 它是个按钮，提示就是它的无障碍名称。
 pub(crate) fn icon_button(
     id: ElementId,
     icon: SharedString,
@@ -42,9 +44,12 @@ pub(crate) fn icon_button(
     shown: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let name = tip.clone();
     div()
         .id(id)
         .test_support()
+        .role(Role::Button)
+        .aria_label(name)
         .flex_shrink_0()
         .size(px(CONTROL - 4.0))
         .flex()
@@ -85,5 +90,5 @@ pub(crate) fn pill(p: Palette, text: SharedString) -> Div {
         .bg(Palette::tint(p.accent_bg, 0.2))
         .text_xs()
         .text_color(p.text_primary)
-        .child(text)
+        .child(text.clone().test_text(text))
 }

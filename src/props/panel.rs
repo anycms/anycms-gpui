@@ -2,6 +2,7 @@
 //! 最底下还可以再固定一块（表单的提交栏）。面板认得分节，节与节之间按样式铺细线或留空；
 //! 别的元素原样放进去。
 
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::{
     AnyElement, App, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -316,14 +317,14 @@ impl RenderOnce for PropertyHeader {
                             .truncate()
                             .text_sm()
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
-                            .child(self.title),
+                            .child(self.title.clone().test_text(self.title)),
                     )
                     .children(self.subtitle.map(|subtitle| {
                         div()
                             .truncate()
                             .text_xs()
                             .text_color(p.text_faint)
-                            .child(subtitle)
+                            .child(subtitle.clone().test_text(subtitle))
                     })),
             )
             .children(self.tools)

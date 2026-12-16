@@ -3,6 +3,7 @@
 //! 控件下面一行说明；控件自己的红框由控件画，见 `fields` 里的 `invalid`）。
 //! 行一般不单独建，从分节上 `row` 下来：样式和 id 都由分节带着。
 
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -120,7 +121,7 @@ impl RowData {
                 true => p.danger,
                 false => p.text_muted,
             })
-            .child(self.label.clone());
+            .child(self.label.clone().test_text(self.label.clone()));
         // 必填的标记排在名称前面，自己不收缩：名称再长，让出地方的是名称自己的尾巴。
         let mark = (self.required && !self.label.is_empty()).then(|| {
             div()
@@ -155,7 +156,12 @@ impl RowData {
                         .mt(px(1.0))
                         .text_color(p.danger),
                 )
-                .child(div().flex_1().min_w(px(0.0)).child(message))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(message.clone().test_text(message)),
+                )
         });
         let named_label = named(cx.prefix, &format!("-row-{}", self.key));
         let tools: Vec<_> = self
@@ -305,7 +311,7 @@ impl RowData {
                     .pb(px(4.0))
                     .text_xs()
                     .text_color(p.text_faint)
-                    .child(hint),
+                    .child(hint.clone().test_text(hint)),
             );
         }
         block.into_any_element()

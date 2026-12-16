@@ -3,6 +3,9 @@
 //! 自带名称列的（滑杆、文字框、下拉、开关）是完整的一行；不带的（数值框、颜色框、分段）放进面板的行里。
 //! 带框的几个（文字框、数值框、下拉、滑杆的数值框、分段）能标成出错的：`invalid(true)` 把框描成警示色，
 //! 表单里靠它和 [`crate::PropertyRow::invalid`] 的说明一起告诉用户哪里填错了。
+//!
+//! 带名称的控件（文字框、数值框、下拉、开关、滑杆）的无障碍名称就是它的名称，`label` 空着就没有；
+//! 无头测试里按名称找得到。名称列的字和分段、图标选项的文字登记成测试文字。
 
 pub mod angle;
 pub mod choice;
@@ -32,6 +35,7 @@ pub use slider::{SliderField, slider_field};
 pub use text::{TextField, secret_field, text_field};
 pub use toggle::toggle_field;
 
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
     Rgba, SharedString, Styled, TestSupportExt as _, div, px,
@@ -106,6 +110,7 @@ pub const FIELD_HEIGHT: f32 = 26.0;
 /// 滑杆右边数值框的宽度。
 pub const FIELD_NUMBER_WIDTH: f32 = 56.0;
 
+/// 名称列。文字登记成测试文字；这一行控件的无障碍名称也是它。
 pub fn field_label(palette: Palette, label: SharedString) -> impl IntoElement {
     div()
         .w(px(FIELD_LABEL_WIDTH))
@@ -113,7 +118,7 @@ pub fn field_label(palette: Palette, label: SharedString) -> impl IntoElement {
         .truncate()
         .text_sm()
         .text_color(palette.text_muted)
-        .child(label)
+        .child(label.clone().test_text(label))
 }
 
 /// 表单行：名称列，然后是控件。

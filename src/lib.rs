@@ -101,6 +101,9 @@ pub mod stage;
 pub mod table;
 pub mod tabset;
 
+#[cfg(test)]
+mod registered;
+
 pub use console::{LogConsole, LogLevel, LogLine};
 pub use fields::{
     COLOR_WHEEL_RING, COLOR_WHEEL_SIZE, COLOR_WHEEL_SQUARE, ColorField, ColorWheel, ColorWheelHit,

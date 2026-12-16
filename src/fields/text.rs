@@ -75,6 +75,7 @@ pub fn secret_field(
 
 impl TextField {
     /// 只有输入框，不带名称列：放进属性面板的行里（`PropertyRow`），名称由那一行写。
+    /// 输入框的无障碍名称还是 `label`。
     pub fn bare(mut self) -> Self {
         self.bare = true;
         self
@@ -135,7 +136,10 @@ impl RenderOnce for TextField {
         });
         let mut element = Input::new(&input)
             .id(ElementId::Name(part(&self.id, "-input")))
-            .appearance(true);
+            .appearance(true)
+            .when(!self.label.is_empty(), |element| {
+                element.aria_label(self.label.clone())
+            });
         if self.bare {
             // 不带名称的那种放进属性面板的行里，矮一档才装得进一行。
             element = element.with_size(Size::Small);

@@ -13,7 +13,7 @@ use gpui_kit::base::dock::{
 };
 use gpui_kit::base::{
     HandleEdge, LayoutDirection, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState,
-    StyledExt as _, resize_handle,
+    StyledExt as _, TestTextExt as _, resize_handle,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -184,7 +184,7 @@ fn right_top_group(node: &PaneNode) -> Option<NodeId> {
     }
 }
 
-/// 一块面板的标题：经 [`PortalPanelHandle`] 放进来的画它的标题，其余的画名字。
+/// 一块面板的标题：经 [`PortalPanelHandle`] 放进来的画它的标题，其余的画名字（登记成测试文字）。
 pub(super) fn title_of(
     panel: &Arc<dyn PanelView>,
     window: &mut Window,
@@ -192,8 +192,16 @@ pub(super) fn title_of(
 ) -> AnyElement {
     match PortalPanelHandle::of(panel) {
         Some(handle) => handle.title(window, cx),
-        None => SharedString::from(panel.panel_name(cx)).into_any_element(),
+        None => {
+            let name = panel_name(panel, cx);
+            name.clone().test_text(name).into_any_element()
+        }
     }
+}
+
+/// 一块面板的无障碍名称：它的名字。
+pub(super) fn panel_name(panel: &Arc<dyn PanelView>, cx: &mut App) -> SharedString {
+    SharedString::from(panel.panel_name(cx))
 }
 
 /// 这块面板现在能不能浮出去：选项开着、区域没锁没放大、面板自己肯。
@@ -480,6 +488,7 @@ impl GroupSkin {
                     (tab_id(id), close_id(id)),
                     TabContent {
                         label: title_of(&panel, window, cx),
+                        name: panel_name(&panel, cx),
                         icon: None,
                         badge: None,
                         prefix: None,

@@ -30,8 +30,8 @@ use gpui_kit::component::{Icon, IconName, Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ElementId, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    Styled, Subscription, TestSupportExt as _, Window, div, px,
+    IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled, Subscription, TestSupportExt as _, Window, div, px,
 };
 
 use crate::fields::part;
@@ -63,6 +63,7 @@ type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// 一枚能删的条件条：「状态：待付款 ×」。字是正文色，别处要画能删的条也能直接拿它。
 /// `id` 要在窗口里唯一：叉是它加 `-remove`，文字是它加 `-text`。
+/// 叉是个按钮，无障碍名称是「移除」加条上的字；条上的字登记成测试文字。
 #[derive(IntoElement)]
 pub struct FilterChip {
     id: ElementId,
@@ -93,6 +94,7 @@ impl RenderOnce for FilterChip {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let p = self.palette;
         let id = self.id;
+        let remove = SharedString::from(format!("移除 {}", self.text));
         let text = div()
             .id(part(&id, "-text"))
             .test_support()
@@ -105,6 +107,8 @@ impl RenderOnce for FilterChip {
             div()
                 .id(part(&id, "-remove"))
                 .test_support()
+                .role(Role::Button)
+                .aria_label(remove)
                 .group("chip-remove")
                 .flex_shrink_0()
                 .size(px(CROSS))
@@ -184,6 +188,9 @@ struct SearchState {
 /// 筛选条。`id` 要在窗口里唯一：搜索框是它加 `-search`、`-search-input`，每个筛选项的控件是它加
 /// `-filter-序号`，条件条那一行是它加 `-chips`，条件条是它加 `-chip-search`、`-chip-序号`，
 /// 「清空筛选」是它加 `-reset`。
+///
+/// 按名称找得着的：搜索框的名字是 `search` 给的 `label`，「清空筛选」的名字是 `on_reset` 给的那段文字，
+/// 条件条的叉是「移除」加条上的字。
 #[derive(IntoElement)]
 pub struct FilterBar {
     id: ElementId,
@@ -267,9 +274,14 @@ impl FilterBar {
     }
 }
 
-/// 搜索框自己的那一块：放大镜在左，框里没字时灰着，有字了右边出一枚清空的叉。
+/// 搜索框自己的那一块：放大镜在左，框里没字时灰着，有字了右边出一枚清空的叉。框的无障碍名称是 `name`。
 /// 基准宽取最窄的宽度而不是 0：基准比最窄还小的项在弹性布局里会被钉死在最窄处，长不起来。
-fn search_box(p: Palette, id: &ElementId, input: &Entity<InputState>) -> impl IntoElement {
+fn search_box(
+    p: Palette,
+    id: &ElementId,
+    input: &Entity<InputState>,
+    name: SharedString,
+) -> impl IntoElement {
     div()
         .id(part(id, "-search"))
         .test_support()
@@ -284,6 +296,7 @@ fn search_box(p: Palette, id: &ElementId, input: &Entity<InputState>) -> impl In
         .child(
             Input::new(input)
                 .id(ElementId::Name(part(id, "-search-input")))
+                .aria_label(name)
                 .with_size(Size::Small)
                 .cleanable(true)
                 .prefix(
@@ -384,6 +397,8 @@ impl RenderOnce for FilterBar {
                 div()
                     .id(part(&id, "-reset"))
                     .test_support()
+                    .role(Role::Button)
+                    .aria_label(label.clone())
                     .flex_shrink_0()
                     .h(px(CHIP))
                     .px(px(6.0))
@@ -411,7 +426,11 @@ impl RenderOnce for FilterBar {
             .flex_wrap()
             .items_center()
             .gap(px(GAP))
-            .children(search.as_ref().map(|(input, ..)| search_box(p, &id, input)))
+            .children(
+                search
+                    .as_ref()
+                    .map(|(input, label, ..)| search_box(p, &id, input, label.clone())),
+            )
             .children(filters.into_iter().enumerate().map(|(ix, filter)| {
                 div()
                     .id(part(&id, &format!("-filter-{ix}")))

@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px, svg,
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, accesskit, div, px, svg,
 };
 
 use super::{FIELD_HEIGHT, part};
@@ -15,6 +15,7 @@ use crate::palette::Palette;
 pub type IconOption<V> = (V, SharedString, SharedString);
 
 /// 图标里选一个。每一段的 id 是 `id-0`、`id-1`；没选中返回 `None`。
+/// 每一段是个单选项，无障碍名称是它的提示。
 pub fn icon_choice<V: Copy + PartialEq + 'static>(
     palette: Palette,
     id: impl Into<ElementId>,
@@ -38,10 +39,18 @@ pub fn icon_choice<V: Copy + PartialEq + 'static>(
     for (ix, (value, icon, tip)) in options.into_iter().enumerate() {
         let is_selected = selected == Some(value);
         let on_change = on_change.clone();
+        let name = tip.clone();
         let button =
             div()
                 .id(ElementId::Name(part(&id, &format!("-{ix}"))))
                 .test_support()
+                .role(Role::RadioButton)
+                .aria_toggled(if is_selected {
+                    accesskit::Toggled::True
+                } else {
+                    accesskit::Toggled::False
+                })
+                .aria_label(name)
                 .w(px(28.0))
                 .flex()
                 .flex_row()

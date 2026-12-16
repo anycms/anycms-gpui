@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::base::FocusableExt as _;
+use gpui_kit::base::{FocusableExt as _, TestTextExt as _};
 use gpui_kit::component::{
     Sizable as _, Size,
     input::{Input, InputEvent, InputState},
@@ -386,12 +386,15 @@ impl RenderOnce for NumberField {
                 let on_drag_move = Rc::clone(&on_drag_move);
                 move |event, window, cx| on_drag_move(event, window, cx)
             })
-            .child(self.label.clone());
+            .child(self.label.clone().test_text(self.label.clone()));
 
         // 高度只认尺寸档：gpui-kit 的输入框不吃 `.h()`，默认档 32，比一行还高。
         let input_key = part(&self.id.clone(), "-input");
         let mut input_element = Input::new(&input)
             .id(ElementId::Name(input_key))
+            .when(!self.label.is_empty(), |input| {
+                input.aria_label(self.label.clone())
+            })
             .with_size(Size::Small)
             .appearance(!self.bare)
             .text_right();
@@ -400,7 +403,7 @@ impl RenderOnce for NumberField {
                 div()
                     .text_sm()
                     .text_color(self.palette.text_muted)
-                    .child(suffix),
+                    .child(suffix.clone().test_text(suffix)),
             );
         }
         if self.bare {

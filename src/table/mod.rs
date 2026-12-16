@@ -44,6 +44,7 @@ use std::{
     rc::Rc,
 };
 
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::scroll::ScrollbarMode;
 use gpui_kit::component::skeleton::Skeleton;
@@ -72,6 +73,7 @@ const LOADING_ROWS: usize = 16;
 /// 画一个格子：第几行、第几列。画出来的东西宽过列会被裁掉，文字要省略号自己加 `truncate()`。
 pub type CellRenderer = Rc<dyn Fn(usize, usize, &mut Window, &mut App) -> AnyElement>;
 /// 格子里的文字：第几行、第几列。长了用省略号截断，按这一列的对齐方式排。
+/// 画出来的那一行登记成测试文字，无头测试里 `texts` 读得到；读屏软件问一行是什么，答的也是它。
 pub type TextRenderer = Rc<dyn Fn(usize, usize) -> SharedString>;
 
 type SelectHandler = Rc<dyn Fn(Option<usize>, &mut Window, &mut App)>;
@@ -253,7 +255,7 @@ impl TableDelegate for RecordDelegate {
                     },
                 ))
             })
-            .child(div().truncate().child(name))
+            .child(div().truncate().child(name.clone().test_text(name)))
     }
 
     fn render_tr(
@@ -279,10 +281,13 @@ impl TableDelegate for RecordDelegate {
             return cell(row_ix, col_ix, window, cx).into_any_element();
         }
         match text {
-            Some(text) => div()
-                .truncate()
-                .child(text(row_ix, col_ix))
-                .into_any_element(),
+            Some(text) => {
+                let shown = text(row_ix, col_ix);
+                div()
+                    .truncate()
+                    .child(shown.clone().test_text(shown))
+                    .into_any_element()
+            }
             None => div().into_any_element(),
         }
     }

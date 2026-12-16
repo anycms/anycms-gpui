@@ -22,7 +22,7 @@ use crate::tabset::{self, TabPlacement};
 use super::{
     DockAreaState, REGIONS,
     panel::PortalPanelHandle,
-    skin::{Shared, content_frame, icon_button, title_of},
+    skin::{Shared, content_frame, icon_button, panel_name, title_of},
 };
 
 /// 面板从哪儿浮出来的。
@@ -621,6 +621,7 @@ impl Render for FloatingPanel {
             (float_title_id(id), float_title_id(id)),
             tabset::TabContent {
                 label: title_of(&self.panel, window, cx),
+                name: panel_name(&self.panel, cx),
                 icon: None,
                 badge: None,
                 prefix: None,

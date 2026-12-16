@@ -118,6 +118,9 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SelectField<V> {
             .child(
                 Select::new(&select)
                     .with_size(Size::Small)
+                    .when(!self.label.is_empty(), |select| {
+                        select.accessibility_label(self.label.clone())
+                    })
                     // gpui-kit 的焦点环是主题色的，套在红框外面像两圈；换成自己的。
                     .when(self.invalid, |select| select.focus_ring(false)),
             )
