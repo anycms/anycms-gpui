@@ -11,12 +11,12 @@ use gpui_kit::base::dock::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Axis, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, Styled as _, TestSupportExt as _, WeakEntity, Window, div,
-    px,
+    AnyWindowHandle, App, AppContext as _, Axis, Context, Div, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Pixels, Render, Styled as _, TestSupportExt as _,
+    WeakEntity, Window, div, px,
 };
 
-use crate::floating::{FloatablePanel, FloatingContent, FloatingEvent};
+use crate::floating::{FloatablePanel, FloatingContent, FloatingEvent, FloatingTitlebar};
 use crate::tabset::{self, TabPlacement};
 
 use super::{
@@ -150,6 +150,7 @@ impl Floats {
             return false;
         };
         let window = handle.floating_window(cx);
+        let titlebar = window.titlebar;
         let (bounds, main_handle) = (main.window_bounds(), main.window_handle());
         // 新窗口贴在上一个浮出去的窗口外侧，谁也不压。
         let other = self
@@ -175,7 +176,7 @@ impl Floats {
             cx,
             FloatingContent {
                 view: Box::new(move |cx| {
-                    FloatingPanel::new(panel, shared, view_floats, main_handle, cx)
+                    FloatingPanel::new(panel, shared, view_floats, main_handle, titlebar, cx)
                 }),
                 on_event: Box::new(move |event, cx| floats.gone(id, event, cx)),
             },
@@ -584,6 +585,8 @@ struct FloatingPanel {
     shared: Rc<Shared>,
     floats: Rc<Floats>,
     main: AnyWindowHandle,
+    /// 窗口的外框。自绘的窗口没有系统标题栏，画出来的这一行就是拖动把手。
+    titlebar: FloatingTitlebar,
     /// 调色板、页签行的样式换了跟着重画。
     _colors: Option<gpui_kit::Subscription>,
 }
@@ -594,6 +597,7 @@ impl FloatingPanel {
         shared: Rc<Shared>,
         floats: Rc<Floats>,
         main: AnyWindowHandle,
+        titlebar: FloatingTitlebar,
         cx: &mut Context<Self>,
     ) -> Self {
         let colors = shared
@@ -604,6 +608,7 @@ impl FloatingPanel {
             shared,
             floats,
             main,
+            titlebar,
             _colors: colors,
         }
     }
@@ -637,6 +642,13 @@ impl Render for FloatingPanel {
             p,
         );
         let (floats, main) = (Rc::clone(&self.floats), self.main);
+        // 自绘的窗口没有系统标题栏：标题和它右边的空档按下去就拖窗口。
+        let drag = self.titlebar == FloatingTitlebar::SelfDrawn;
+        let grab = |d: Div| {
+            d.when(drag, |d| {
+                d.on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+            })
+        };
         div()
             .id("portal-floating")
             .test_support()
@@ -659,8 +671,8 @@ impl Render for FloatingPanel {
                     .when_some(bar.border, |bar, color| {
                         bar.child(tabset::bar_line(TabPlacement::Top, color))
                     })
-                    .child(div().child(title))
-                    .child(div().flex_1().min_w(px(0.0)).h_full())
+                    .child(grab(div()).child(title))
+                    .child(grab(div()).flex_1().min_w(px(0.0)).h_full())
                     .child(icon_button(
                         dock_back_id(id),
                         options.icons.dock_back.clone(),

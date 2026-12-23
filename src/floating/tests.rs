@@ -34,6 +34,7 @@ fn spec() -> FloatingWindow {
         size: (200.0, 120.0),
         min_size: (120.0, 80.0),
         narrowest: 120.0,
+        titlebar: FloatingTitlebar::System,
     }
 }
 
@@ -314,4 +315,55 @@ fn floating_window_options_carry_title_size_and_minimum() {
         };
         assert_eq!(span(bounds), (160.0, 120.0, 200.0, 120.0));
     }
+}
+
+#[test]
+fn self_drawn_window_drops_the_system_titlebar() {
+    let cx = TestAppContext::single();
+    let main = Some(WindowBounds::Windowed(box_(100.0, 50.0, 800.0, 600.0)));
+    let mut spec = spec();
+    spec.titlebar = FloatingTitlebar::SelfDrawn;
+    let options = cx.update(|cx| spec.options(main, None, cx));
+    assert!(options.titlebar.is_none(), "自绘不带系统标题栏");
+    assert!(options.app_owns_titlebar_drag, "拖动归应用自己");
+    assert!(matches!(options.kind, WindowKind::Floating));
+    // 摆位和外框无关：还是贴在主窗口右边那一块。
+    let WindowBounds::Windowed(bounds) = options.window_bounds.expect("有位置") else {
+        panic!("普通窗口");
+    };
+    assert_eq!(span(bounds), (100.0 + 800.0 + 16.0, 50.0, 200.0, 120.0));
+}
+
+#[test]
+fn self_drawn_panel_opens_and_docks_like_any_other() {
+    let cx = TestAppContext::single();
+    cx.update(gpui_kit::init);
+    let panel = FloatablePanel::default();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let mut window = spec();
+    window.titlebar = FloatingTitlebar::SelfDrawn;
+    let seen2 = Rc::clone(&seen);
+    cx.update(|cx| {
+        panel.float(
+            None,
+            None,
+            window,
+            cx,
+            FloatingContent {
+                view: Box::new(|_| Blank),
+                on_event: Box::new(move |event, _cx| {
+                    seen2.borrow_mut().events.push(event);
+                }),
+            },
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|cx| panel.is_open(cx)), "自绘的窗口开出来了");
+    assert_eq!(seen.borrow().events, [FloatingEvent::Opened]);
+    cx.update(|cx| panel.window_closed(cx));
+    assert!(!cx.update(|cx| panel.is_open(cx)));
+    assert_eq!(
+        seen.borrow().events,
+        [FloatingEvent::Opened, FloatingEvent::Closed]
+    );
 }

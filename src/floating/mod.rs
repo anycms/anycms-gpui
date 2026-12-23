@@ -36,6 +36,18 @@ type FloatingView<V> = Box<dyn FnOnce(&mut Context<V>) -> V>;
 /// 浮动窗口开了、没了、没开成的时候的回调。
 type FloatingNotify = Box<dyn Fn(FloatingEvent, &mut App)>;
 
+/// 浮动窗口的外框：系统画标题栏，还是应用全自己画。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FloatingTitlebar {
+    /// 系统的标题栏和边框，标题文字由系统画。
+    #[default]
+    System,
+    /// 全自绘：窗口不带系统标题栏和边框，整扇都是内容。样子由应用自己画（portal
+    /// 的浮出面板画的就是页签行上那一行），拖动用 [`gpui_kit::Window::start_window_move`]，
+    /// 关窗调 [`FloatablePanel::dock`]。
+    SelfDrawn,
+}
+
 /// 浮动窗口开成什么样。
 #[derive(Clone)]
 pub struct FloatingWindow {
@@ -44,6 +56,8 @@ pub struct FloatingWindow {
     pub min_size: (f32, f32),
     /// 主窗口旁边只剩这么宽时，窗口收窄了也开在外侧；再窄就不避开主窗口了。
     pub narrowest: f32,
+    /// 外框：系统标题栏，还是应用自己画。
+    pub titlebar: FloatingTitlebar,
 }
 
 /// 浮动窗口里的根视图，和窗口开出来、被关掉之后要告诉谁。
@@ -210,14 +224,24 @@ impl FloatingWindow {
                 size: full,
             });
         let (min_width, min_height) = self.min_size;
+        let (titlebar, app_owns_titlebar_drag) = match self.titlebar {
+            FloatingTitlebar::System => (
+                Some(TitlebarOptions {
+                    title: Some(self.title.clone()),
+                    ..Default::default()
+                }),
+                false,
+            ),
+            // 自绘不带边框；macOS 上拖动由应用发起（start_window_move），
+            // 让系统别把内容视图当它自己的标题栏来管。
+            FloatingTitlebar::SelfDrawn => (None, true),
+        };
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some(self.title.clone()),
-                ..Default::default()
-            }),
+            titlebar,
             window_min_size: Some(size(px(min_width), px(min_height))),
             kind: WindowKind::Floating,
+            app_owns_titlebar_drag,
             ..Default::default()
         }
     }

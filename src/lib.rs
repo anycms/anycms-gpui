@@ -118,8 +118,8 @@ pub use fields::{
     text_field, toggle_field,
 };
 pub use floating::{
-    FloatablePanel, FloatingContent, FloatingEvent, FloatingWindow, beside_main_window,
-    place_floating,
+    FloatablePanel, FloatingContent, FloatingEvent, FloatingTitlebar, FloatingWindow,
+    beside_main_window, place_floating,
 };
 pub use page::{FilterBar, FilterChip, LoadState, PageHeader, Severity, StateView, StatusTag};
 pub use palette::Palette;

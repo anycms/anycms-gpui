@@ -72,7 +72,7 @@
 //! - 面板的 `panel_name` 一旦用了就别改：存下来的排布靠它认面板。
 //! - 面板能浮出去：拖着页签出了窗口，或者点页签行尾的浮出按钮，它画进自己的悬浮窗口；
 //!   从标题栏关掉窗口，它回到原来那一页。`float_panel`、`dock_panel` 是同一件事的代码写法；
-//!   窗口多大由 `PortalPanel::floating_window` 定。
+//!   窗口多大、外框是系统标题栏还是自绘，由 `PortalPanel::floating_window` 定。
 
 use std::{
     cell::{Cell, RefCell},

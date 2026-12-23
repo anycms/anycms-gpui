@@ -15,7 +15,7 @@ use gpui_kit::{
 
 use super::skin::{close_id, dock_id, float_id, tab_id, zoom_id};
 use super::*;
-use crate::floating::FloatingWindow;
+use crate::floating::{FloatingTitlebar, FloatingWindow};
 use crate::tabset::TabVariant;
 
 const NAMES: [&str; 6] = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"];
@@ -103,6 +103,7 @@ impl PortalPanel for Page {
             size: self.window.unwrap_or((480.0, 320.0)),
             min_size: (280.0, 180.0),
             narrowest: 280.0,
+            titlebar: FloatingTitlebar::System,
         }
     }
 }

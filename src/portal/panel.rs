@@ -9,7 +9,7 @@ use gpui_kit::{
     IntoElement, Render, SharedString, Window,
 };
 
-use crate::floating::FloatingWindow;
+use crate::floating::{FloatingTitlebar, FloatingWindow};
 
 /// 一块能放进 portal 的面板。
 ///
@@ -73,13 +73,15 @@ pub trait PortalPanel: gpui_kit::base::dock::Panel {
         true
     }
 
-    /// 浮出去之后那扇窗口的样子：标题、多大、最小多大。标题默认取 `panel_name`。
+    /// 浮出去之后那扇窗口的样子：标题、多大、最小多大，外框是系统标题栏还是自绘。
+    /// 标题默认取 `panel_name`。
     fn floating_window(&self) -> FloatingWindow {
         FloatingWindow {
             title: SharedString::from(self.panel_name()),
             size: (480.0, 320.0),
             min_size: (280.0, 180.0),
             narrowest: 280.0,
+            titlebar: FloatingTitlebar::System,
         }
     }
 }

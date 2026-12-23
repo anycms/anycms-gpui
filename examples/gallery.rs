@@ -14,15 +14,15 @@ use std::{cell::RefCell, rc::Rc};
 
 use anycms_gpui::{
     BarAnchor, BarStyle, DockPlacement, FIELD_GAP, FilterBar, FloatablePanel, FloatingContent,
-    FloatingEvent, FloatingWindow, FormFooter, FrameStyle, HudBar, HudCard, HudPill, HudStyle,
-    LoadState, LogConsole, LogLine, PageHeader, Palette, Portal, PortalDock, PortalLayout,
-    PortalPanel, PortalTarget, PropertyEmpty, PropertyFilter, PropertyHeader, PropertyPanel,
-    PropertySearch, PropertySections, PropertyStyle, RecordEmpty, RecordTable, Scrim, Severity,
-    Stage, StateView, StatusTag, TabItem, TabLook, TabPlacement, TabSet, TabStyle, TabVariant,
-    angle_field, apply_kit_theme, color_field, color_wheel, field_row, format_hex_color,
-    icon_choice, number_field, property_check, property_group, property_pair, property_panel,
-    property_row, property_switch, secret_field, segmented, select_field, slider_field, text_field,
-    toggle_field,
+    FloatingEvent, FloatingTitlebar, FloatingWindow, FormFooter, FrameStyle, HudBar, HudCard,
+    HudPill, HudStyle, LoadState, LogConsole, LogLine, PageHeader, Palette, Portal, PortalDock,
+    PortalLayout, PortalPanel, PortalTarget, PropertyEmpty, PropertyFilter, PropertyHeader,
+    PropertyPanel, PropertySearch, PropertySections, PropertyStyle, RecordEmpty, RecordTable,
+    Scrim, Severity, Stage, StateView, StatusTag, TabItem, TabLook, TabPlacement, TabSet, TabStyle,
+    TabVariant, angle_field, apply_kit_theme, color_field, color_wheel, field_row,
+    format_hex_color, icon_choice, number_field, property_check, property_group, property_pair,
+    property_panel, property_row, property_switch, secret_field, segmented, select_field,
+    slider_field, text_field, toggle_field,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Placement;
@@ -38,7 +38,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, ElementId,
     Entity, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement, Pixels, Render, RenderOnce, Rgba, ScrollHandle, SharedString,
+    MouseButton, ParentElement, Pixels, Render, RenderOnce, Rgba, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, TaskExt as _,
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, linear_color_stop, linear_gradient,
     point, px, relative, rgb, rgba, size, transparent_black,
@@ -1012,6 +1012,8 @@ struct Page {
     form: Form,
     sections: PropertySections,
     floating: FloatablePanel,
+    /// 「可浮出的面板」那一页上自绘外框的那一块。
+    floating_drawn: FloatablePanel,
     tabs: Vec<DemoTab>,
     /// 「列表页」的订单和这一页自己的状态。
     orders: Orders,
@@ -1154,6 +1156,7 @@ impl Page {
             },
             sections: PropertySections::collapsed(["color"]),
             floating: FloatablePanel::default(),
+            floating_drawn: FloatablePanel::default(),
             tabs: demo_tabs(),
             orders: Orders::new(),
             order: OrderForm::new(),
@@ -1261,13 +1264,18 @@ impl PortalPanel for Page {
         !matches!(self.kind, Kind::Nav | Kind::Log)
     }
 
-    /// 浮出去的窗口标题栏写页签上的标题，不写内部的名字。
+    /// 浮出去的窗口标题栏写页签上的标题，不写内部的名字。「属性面板」浮出去是自绘的外框：
+    /// 没有系统标题栏，画出来的那一行既是标题又是拖动把手，像宿主自己画的窗体。
     fn floating_window(&self) -> FloatingWindow {
         FloatingWindow {
             title: self.kind.title().into(),
             size: (480.0, 320.0),
             min_size: (280.0, 180.0),
             narrowest: 280.0,
+            titlebar: match self.kind {
+                Kind::Props => FloatingTitlebar::SelfDrawn,
+                _ => FloatingTitlebar::System,
+            },
         }
     }
 }
@@ -2268,14 +2276,105 @@ impl Render for FloatSheet {
     }
 }
 
+/// 自绘外框的浮出检查器：窗口不带系统标题栏，上面这一行是应用自己画的——
+/// 按住标题或它右边的空档拖动窗口，行尾的按钮把它收回去。
+struct FloatSheetDrawn {
+    colors: Rc<RefCell<Palette>>,
+    sheet: Entity<FloatSheet>,
+    panel: FloatablePanel,
+}
+
+impl FloatSheetDrawn {
+    fn new(colors: Rc<RefCell<Palette>>, panel: FloatablePanel, cx: &mut Context<Self>) -> Self {
+        let sheet = cx.new(|cx| FloatSheet::new(Rc::clone(&colors), cx));
+        Self {
+            colors,
+            sheet,
+            panel,
+        }
+    }
+}
+
+impl Render for FloatSheetDrawn {
+    fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let p = *self.colors.borrow();
+        let panel = self.panel.clone();
+        let grab =
+            |d: gpui_kit::Div| d.on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move());
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(p.panel_bg)
+            .text_color(p.text_primary)
+            .child(
+                div()
+                    .h(px(32.0))
+                    .pl(px(10.0))
+                    .pr(px(6.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .bg(p.row_bg)
+                    .border_b_1()
+                    .border_color(p.border)
+                    .child(grab(div().h_full().flex().items_center().text_sm().child("浮出的检查器")))
+                    .child(grab(div().flex_1().min_w(px(0.0)).h_full()))
+                    .child(button(p, "float-drawn-close", "收回", false, move |_, _, cx| {
+                        // 正在自己那扇窗口里关它：排到这次更新之后，别在事件派发中间关窗。
+                        let panel = panel.clone();
+                        cx.defer(move |cx| {
+                            let _ = panel.dock(cx);
+                        });
+                    })),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_hidden()
+                    .child(self.sheet.clone()),
+            )
+    }
+}
+
 impl Page {
     /// 可浮出的面板：一块检查器内容，浮出去画在自己的窗口里，同一时刻只画在一处。
+    /// 两块对照：一块带系统标题栏，一块自绘外框——窗口不带边框，标题行自己画。
     fn floating_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.shared.palette();
         let floating = self.floating.is_open(cx);
+        let drawn = self.floating_drawn.is_open(cx);
         let form = self.form.clone();
         let x = edit(cx, |form, value: f32| form.x = value);
         let y = edit(cx, |form, value: f32| form.y = value);
+        fn row(
+            p: Palette,
+            name: &'static str,
+            dock: &'static str,
+            out: &'static str,
+            out_now: bool,
+            go: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        ) -> AnyElement {
+            div()
+                .h(px(36.0))
+                .pl(px(10.0))
+                .pr(px(6.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .bg(p.row_bg)
+                .child(div().text_sm().child(name))
+                .child(if out_now {
+                    button(p, dock, "收回", false, go).into_any_element()
+                } else {
+                    button(p, out, "浮出", false, go).into_any_element()
+                })
+                .into_any_element()
+        }
 
         let mut block = div()
             .w(px(360.0))
@@ -2286,33 +2385,35 @@ impl Page {
             .border_color(p.border)
             .bg(p.panel_bg)
             .overflow_hidden()
-            .child(
-                div()
-                    .h(px(36.0))
-                    .pl(px(10.0))
-                    .pr(px(6.0))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .bg(p.row_bg)
-                    .child(div().text_sm().child("检查器"))
-                    .child(match floating {
-                        true => button(p, "float-dock", "收回", false, {
-                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                let _ = this.floating.dock(cx);
-                            })
-                        })
-                        .into_any_element(),
-                        false => button(p, "float-out", "浮出", false, {
-                            cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.float_out(window, cx)
-                            })
-                        })
-                        .into_any_element(),
-                    }),
-            );
-        block = block.child(match floating {
+            .child(row(
+                p,
+                "检查器",
+                "float-dock",
+                "float-out",
+                floating,
+                cx.listener(|this, _: &ClickEvent, window, cx| {
+                    if this.floating.is_open(cx) {
+                        let _ = this.floating.dock(cx);
+                    } else {
+                        this.float_out(window, cx);
+                    }
+                }),
+            ))
+            .child(row(
+                p,
+                "检查器（自绘窗）",
+                "float-drawn-dock",
+                "float-drawn-out",
+                drawn,
+                cx.listener(|this, _: &ClickEvent, window, cx| {
+                    if this.floating_drawn.is_open(cx) {
+                        let _ = this.floating_drawn.dock(cx);
+                    } else {
+                        this.float_out_drawn(window, cx);
+                    }
+                }),
+            ));
+        block = block.child(match floating || drawn {
             true => div()
                 .h(px(96.0))
                 .flex()
@@ -2362,7 +2463,7 @@ impl Page {
             .child(heading(p, "可浮出的面板"))
             .child(para(
                 p,
-                "一块内容平时画在主窗口里。点「浮出」，它搬到贴着主窗口的一扇自己的窗口里，同一时刻只画在一处；关掉那扇窗口，或者点「收回」，它就回来。窗口摆哪儿由 place_floating 算：放不下先收窄，再换到另一边。".into(),
+                "一块内容平时画在主窗口里。点「浮出」，它搬到贴着主窗口的一扇自己的窗口里，同一时刻只画在一处；关掉那扇窗口，或者点「收回」，它就回来。窗口摆哪儿由 place_floating 算：放不下先收窄，再换到另一边。「检查器（自绘窗）」浮进一扇自绘外框的窗口：没有系统标题栏，标题行是应用自己画的，按住它可以拖动窗口。".into(),
             ))
             .child(block)
             .into_any_element()
@@ -2380,6 +2481,7 @@ impl Page {
                 size: (320.0, 140.0),
                 min_size: (260.0, 120.0),
                 narrowest: 260.0,
+                titlebar: FloatingTitlebar::System,
             },
             cx,
             FloatingContent {
@@ -2388,6 +2490,42 @@ impl Page {
                     let line = match &event {
                         FloatingEvent::Opened => "面板浮出去了",
                         FloatingEvent::Closed => "面板回来了",
+                        FloatingEvent::Failed(err) => {
+                            shared.note(format!("面板浮不出去：{err}"), cx);
+                            return;
+                        }
+                    };
+                    shared.note(line, cx);
+                }),
+            },
+        );
+    }
+
+    /// 同一块检查器，浮进一扇自绘外框的窗口：不带系统标题栏，样子应用自己画。
+    fn float_out_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shared = Rc::clone(&self.shared);
+        let colors = Rc::clone(&self.shared.colors);
+        let panel = self.floating_drawn.clone();
+        let opened = window.window_bounds();
+        self.floating_drawn.float(
+            Some(opened),
+            None,
+            FloatingWindow {
+                title: "浮出的检查器".into(),
+                size: (320.0, 140.0),
+                min_size: (260.0, 120.0),
+                narrowest: 260.0,
+                titlebar: FloatingTitlebar::SelfDrawn,
+            },
+            cx,
+            FloatingContent {
+                view: Box::new(move |cx| {
+                    FloatSheetDrawn::new(Rc::clone(&colors), panel, cx)
+                }),
+                on_event: Box::new(move |event, cx| {
+                    let line = match &event {
+                        FloatingEvent::Opened => "自绘窗口浮出去了",
+                        FloatingEvent::Closed => "自绘窗口回来了",
                         FloatingEvent::Failed(err) => {
                             shared.note(format!("面板浮不出去：{err}"), cx);
                             return;
