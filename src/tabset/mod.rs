@@ -44,11 +44,12 @@
 //! - 页签的无障碍名称是它的标题，关闭按钮是「关闭」加标题；标题和徽标登记成测试文字，
 //!   各是一个 `Label` 节点（id 从页签的派生，加 `-label`、`-badge`），读屏软件念得到。
 
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+#[cfg(not(target_family = "wasm"))]
+use std::time::Instant;
+use std::{cell::RefCell, rc::Rc, time::Duration};
+// wasm 上标准库的 `Instant::now()` 会 panic；`web_time` 在桌面就是 `std` 的再导出。
+#[cfg(target_family = "wasm")]
+use web_time::Instant;
 
 use gpui_kit::base::{
     ElementExt as _, ScrollableMask, StyledExt as _, Tab, Tabs, TestTextExt as _,

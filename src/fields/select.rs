@@ -15,8 +15,7 @@ use gpui_kit::{
 };
 
 use super::{
-    FIELD_HEIGHT, field_row_in, invalid_focus, invalid_ring, kit_radius, part,
-    segmented::segmented_index,
+    field_row_in, invalid_focus, invalid_ring, kit_radius, part, segmented::segmented_index,
 };
 use crate::palette::Palette;
 
@@ -108,11 +107,11 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for SelectField<V> {
                 select.set_selected_index(wanted_ix, window, cx);
             }
         });
-        // 外面包一层定成下拉框自己的高度：它的框贴着这一层的边，红框正好盖在上面。
-        // 下拉框默认撑满给它的地方，直接盖会比它的框高出一截。
+        // 外面包一层定成下拉框自己的高度（Small 一档的 `h_6`，跟着 rem 走）：它的框贴着这一层的边，
+        // 红框正好盖在上面。下拉框默认撑满给它的地方，直接盖会比它的框高出一截。
         let mut control = div()
             .relative()
-            .h(px(FIELD_HEIGHT - 2.0))
+            .h_6()
             .flex()
             .flex_row()
             .child(

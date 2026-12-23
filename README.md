@@ -22,6 +22,25 @@ Run `cargo run --example gallery` to see every component in one window (add a pa
 anycms-gpui = "0.3"
 ```
 
+### Features
+
+gpui-kit 的 feature 由 anycms-gpui 透传，`default` 保持桌面完整构建不变（等价于 gpui-kit 的默认 features）。
+
+| feature | 说明 |
+| --- | --- |
+| `default` = `desktop` | 与旧版一致：`gpui-pre` + `component` + `assets` + `x11` + `web-threads` |
+| `desktop` | 桌面完整构建（上面的组合） |
+| `web` | wasm 单线程组合：`gpui-pre` + `component` + `assets`，不带 `x11` / `web-threads`，静态托管不需要 COOP/COEP |
+| `gpui-pre` / `gpui-fast` / `component` / `assets` / `x11` / `web-threads` | 与 gpui-kit 同名，原样透传 |
+| `decimal` / `inspector` / `profiler` / `driver` / `test-support` | 同上，透传 gpui-kit 对应 feature |
+
+wasm 目标下按需关闭默认 feature，避免被隐式带上 `web-threads`：
+
+```toml
+[target.'cfg(target_family = "wasm")'.dependencies]
+anycms-gpui = { version = "0.3", default-features = false, features = ["web"] }
+```
+
 The full documentation below is in Chinese.
 
 ---

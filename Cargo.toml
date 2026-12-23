@@ -18,11 +18,35 @@ unimplemented = "warn"
 print_stdout = "warn"
 print_stderr = "warn"
 
+[features]
+# 默认与 0.3.2 行为一致：桌面完整构建（等同于过去隐式打开的 gpui-kit 默认 features）。
+default = ["desktop"]
+# 桌面完整构建：GPUI Pre 后端 + 组件库 + 图标 + x11 + 多线程 Web。
+desktop = ["gpui-pre", "component", "assets", "x11", "web-threads"]
+# Web (wasm32) 推荐组合：不带 x11 与 web-threads，单线程运行，静态托管不需要 COOP/COEP。
+web = ["gpui-pre", "component", "assets"]
+
+# ---- 以下与 gpui-kit 同名，原样透传；下游按需选择 ----
+gpui-pre = ["gpui-kit/gpui-pre"]
+gpui-fast = ["gpui-kit/gpui-fast"]
+component = ["gpui-kit/component"]
+assets = ["gpui-kit/assets"]
+x11 = ["gpui-kit/x11"]
+web-threads = ["gpui-kit/web-threads"]
+decimal = ["gpui-kit/decimal"]
+inspector = ["gpui-kit/inspector"]
+profiler = ["gpui-kit/profiler"]
+driver = ["gpui-kit/driver"]
+test-support = ["gpui-kit/test-support"]
+
 [dependencies]
-gpui-kit = "1.0.0"
+# feature 由本 crate 透传，默认关闭，避免 wasm 构建被隐式带上 web-threads / x11。
+gpui-kit = { version = "1.0.0", default-features = false }
 # 色盘的色相环位图；和 gpui-kit 用的同一个 image 大版本。
 image = { version = "0.25.10", default-features = false }
 tracing = "0.1.44"
+# 页签滑动标记用的时钟：wasm 上标准库的 `Instant::now()` 会 panic，桌面是 `std` 的再导出。
+web-time = "1"
 
 [dev-dependencies]
 gpui-kit = { version = "1.0.0", features = ["test-support"] }

@@ -179,8 +179,9 @@ impl<V: Copy + PartialEq + 'static> RenderOnce for Segmented<V> {
                 .id(segment_id.clone())
                 .test_support()
                 .relative()
-                .px(px(12.0))
-                .h(px(24.0))
+                // 跟 gpui-kit 的 Small 控件一样高（`h_6`），放进同一行表单里和下拉框齐平。
+                .px_3()
+                .h_6()
                 .flex()
                 .flex_row()
                 .items_center()
