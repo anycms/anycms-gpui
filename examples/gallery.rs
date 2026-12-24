@@ -2299,8 +2299,9 @@ impl Render for FloatSheetDrawn {
     fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let p = *self.colors.borrow();
         let panel = self.panel.clone();
-        let grab =
-            |d: gpui_kit::Div| d.on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move());
+        let grab = |d: gpui_kit::Div| {
+            d.on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+        };
         div()
             .size_full()
             .flex()
@@ -2320,15 +2321,28 @@ impl Render for FloatSheetDrawn {
                     .bg(p.row_bg)
                     .border_b_1()
                     .border_color(p.border)
-                    .child(grab(div().h_full().flex().items_center().text_sm().child("浮出的检查器")))
+                    .child(grab(
+                        div()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .text_sm()
+                            .child("浮出的检查器"),
+                    ))
                     .child(grab(div().flex_1().min_w(px(0.0)).h_full()))
-                    .child(button(p, "float-drawn-close", "收回", false, move |_, _, cx| {
-                        // 正在自己那扇窗口里关它：排到这次更新之后，别在事件派发中间关窗。
-                        let panel = panel.clone();
-                        cx.defer(move |cx| {
-                            let _ = panel.dock(cx);
-                        });
-                    })),
+                    .child(button(
+                        p,
+                        "float-drawn-close",
+                        "收回",
+                        false,
+                        move |_, _, cx| {
+                            // 正在自己那扇窗口里关它：排到这次更新之后，别在事件派发中间关窗。
+                            let panel = panel.clone();
+                            cx.defer(move |cx| {
+                                let _ = panel.dock(cx);
+                            });
+                        },
+                    )),
             )
             .child(
                 div()
@@ -2519,9 +2533,7 @@ impl Page {
             },
             cx,
             FloatingContent {
-                view: Box::new(move |cx| {
-                    FloatSheetDrawn::new(Rc::clone(&colors), panel, cx)
-                }),
+                view: Box::new(move |cx| FloatSheetDrawn::new(Rc::clone(&colors), panel, cx)),
                 on_event: Box::new(move |event, cx| {
                     let line = match &event {
                         FloatingEvent::Opened => "自绘窗口浮出去了",
