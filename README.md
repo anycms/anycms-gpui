@@ -19,7 +19,7 @@ Run `cargo run --example gallery` to see every component in one window (add a pa
 
 ```toml
 [dependencies]
-anycms-gpui = "0.4"
+anycms-gpui = "0.3"
 ```
 
 ### Features
@@ -38,7 +38,7 @@ wasm 目标下按需关闭默认 feature，避免被隐式带上 `web-threads`�
 
 ```toml
 [target.'cfg(target_family = "wasm")'.dependencies]
-anycms-gpui = { version = "0.4", default-features = false, features = ["web"] }
+anycms-gpui = { version = "0.3", default-features = false, features = ["web"] }
 ```
 
 The full documentation below is in Chinese.
